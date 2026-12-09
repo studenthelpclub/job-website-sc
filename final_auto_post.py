@@ -53,6 +53,14 @@ def create_slug(title):
     slug = re.sub(r'[^a-z0-9]+', '-', title.lower())
     return slug.strip('-')
 
+UPDATE_SUFFIXES = ("last date today", "last date extended", "date extended", "date extend", "last date", "form restarted", "form reopen", "reopen", "re-open")
+def base_slug(title):
+    tl = (title or "").lower().replace("\u2013", "-").replace("\u2014", "-")
+    for suf in UPDATE_SUFFIXES:
+        tl = re.sub(r"\s*-\s*" + re.escape(suf) + r"\s*$", "", tl)
+        tl = re.sub(r"\s+" + re.escape(suf) + r"\s*$", "", tl)
+    return re.sub(r"[^a-z0-9]+", "-", tl).strip("-")
+
 # --- 2. PRECISE DATA EXTRACTION ---
 def scrape_inner_details(job_url):
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
@@ -440,12 +448,20 @@ def generate_sitemap(db):
     
     # Firebase se dynamic posts uthana
     for col in collections:
-        docs = db.collection(col).stream()
+        docs = list(db.collection(col).stream())
+        slugset = set()
+        for d0 in docs:
+            s0 = d0.to_dict().get('slug')
+            if s0:
+                slugset.add(s0)
         for doc in docs:
             data = doc.to_dict()
             slug = data.get('slug')
             if slug:
-                post_url = f"https://jobs.studenthelpclub.in/post.html?col={col}&amp;slug={slug}"
+                b = base_slug(data.get('title', ''))
+                if b != slug and b in slugset:
+                    continue
+                post_url = f"https://jobs.studenthelpclub.in/p/{col}/{slug}.html"
                 sitemap_content += f"""
 <url>
   <loc>{post_url}</loc>
