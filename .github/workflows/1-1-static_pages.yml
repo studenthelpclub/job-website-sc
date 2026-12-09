@@ -1,0 +1,169 @@
+name: SHC Static Post Pages (separate, read-only on Firestore)
+
+on:
+  schedule:
+    - cron: '35 1,7,13,19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: static-post-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Website Repo
+        uses: actions/checkout@v4
+        with:
+          repository: 'studenthelpclub/job.studenthelpclub.github.io'
+          token: ${{ secrets.WEBSITE_PAT }}
+          path: 'website-repo'
+
+      - name: Generate static post pages
+        run: |
+          cat > gen_static_pages.py <<'PYEOF'
+          import json, os, re, sys, html, urllib.request, urllib.parse
+          from datetime import datetime, timezone, timedelta
+
+          KEY = "AIzaSyAv_ExAgpnZnfFuc-OjDLppmavG2Z79pnw"
+          PROJECT = "web-app-410cf"
+          SITE = "https://jobs.studenthelpclub.in"
+          REPO = sys.argv[1]            # path to checked-out site repo
+          LIMIT = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+          tpl = open(os.path.join(REPO, "post.html"), encoding="utf-8").read()
+          IST = timezone(timedelta(hours=5, minutes=30))
+
+          def fetch(col):
+              out, token = [], None
+              while True:
+                  q = {"pageSize": 300, "key": KEY}
+                  if token: q["pageToken"] = token
+                  url = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents/{col}?" + urllib.parse.urlencode(q)
+                  d = json.load(urllib.request.urlopen(url, timeout=60))
+                  out += d.get("documents", [])
+                  token = d.get("nextPageToken")
+                  if not token: return out
+
+          def sv(f, k):
+              v = f.get(k, {})
+              return v.get("stringValue") or v.get("timestampValue") or ""
+
+          def esc(s): return html.escape(s, quote=True)
+
+          def plain(s):
+              s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s, flags=re.S | re.I)
+              s = re.sub(r"<[^>]+>", " ", s)
+              return re.sub(r"\s+", " ", html.unescape(s)).strip()
+
+          def build(col, title, slug, ts, details):
+              url = f"{SITE}/p/{col}/{slug}.html"
+              dt = datetime.fromisoformat(ts.replace("Z", "+00:00")) if ts else None
+              datestr = dt.astimezone(IST).strftime("%d %b %Y") if dt else "Recent"
+              iso = dt.isoformat() if dt else ""
+              tail = {"jobs": "Check last date, vacancy, eligibility, age limit, fee and direct apply link.",
+                      "admit": "Check admit card or exam date status, how to download and official link.",
+                      "result": "Check result, answer key or cut-off status, how to check and official link."}[col]
+              desc = f"{title}. {tail}"
+              if len(desc) > 158: desc = desc[:155].rsplit(" ", 1)[0] + "..."
+              body = details.replace("display:flex; gap:10px; flex-wrap:wrap;", "display:flex; flex-direction:column; gap:25px;")
+              body = body.replace("<table", '<div class="table-wrapper"><table').replace("</table>", "</table></div>")
+              if "Important Links" in body:
+                  tl = ('<tr><td><b>Image Resizer (Reduce KB size)</b></td><td><a href="https://tools.studenthelpclub.in/image-resize.html" target="_blank" rel="noopener">Use Tool</a></td></tr>'
+                        '<tr><td><b>Age Calculator (As on Date)</b></td><td><a href="https://tools.studenthelpclub.in/age-calculator.html" target="_blank" rel="noopener">Use Tool</a></td></tr>')
+                  if "Join Telegram" in body: body = body.replace("<tr><td>Join Telegram", tl + "<tr><td>Join Telegram", 1)
+                  else: body = body.replace("</table>", tl + "</table>", 1)
+              article_schema = {"@type": "Article", "headline": title,
+                        "image": [SITE + "/shc-logo.jpg"], "datePublished": iso, "dateModified": iso,
+                        "mainEntityOfPage": url,
+                        "author": [{"@type": "Person", "name": "Vishal Kumar", "url": "https://www.studenthelpclub.in/about.html"}]}
+              schemas = [article_schema]
+              if col == "jobs":
+                  mv = re.search(r"Online Apply Last Date\s*:\s*([0-9]{1,2}\s+[A-Za-z]+\s+[0-9]{4})", body)
+                  valid = None
+                  if mv:
+                      for fmt in ("%d %B %Y", "%d %b %Y"):
+                          try: valid = datetime.strptime(mv.group(1).strip(), fmt).date().isoformat(); break
+                          except Exception: pass
+                  org, orgurl = None, None
+                  mo = re.search(r"The official website for (.+?) is (https?://[^\s<]+)", body)
+                  if mo:
+                      org, orgurl = mo.group(1).strip(), mo.group(2).strip()
+                  else:
+                      mo2 = re.search(r"confirm from the (.+?) official website", body)
+                      if mo2: org = mo2.group(1).strip()
+                  job_schema = {"@type": "JobPosting", "title": title, "datePosted": iso,
+                        "description": plain(body)[:4500],
+                        "mainEntityOfPage": url,
+                        "hiringOrganization": {"@type": "Organization", "name": org or "See official notification", "sameAs": orgurl or url},
+                        "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressCountry": "IN"}}}
+                  if valid: job_schema["validThrough"] = valid
+                  schemas.append(job_schema)
+              faqs = re.findall(r"<b[^>]*>Q\.\s*(.*?)</b><br>\s*<span[^>]*><b>Ans:</b>\s*(.*?)</span>", body, flags=re.S)
+              faqs = [(plain(q), plain(a)) for q, a in faqs]
+              faqs = [(q, a) for q, a in faqs if q and a]
+              if faqs:
+                  schemas.append({"@type": "FAQPage", "mainEntity": [
+                        {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faqs[:10]]})
+              h = tpl
+              def rep(a, b):
+                  nonlocal h
+                  assert a in h, a[:60]
+                  h = h.replace(a, b, 1)
+              rep('<title id="dynamic-seo-title">Post Details | Student Help Club</title>', f"<title>{esc(title)} | Student Help Club</title>")
+              h = re.sub(r'<meta id="dynamic-seo-desc" name="description" content="[^"]*">', lambda m: f'<meta name="description" content="{esc(desc)}">', h, count=1)
+              rep('<meta property="og:title" content="Post Details | Student Help Club">', f'<meta property="og:title" content="{esc(title)} | Student Help Club">')
+              h = re.sub(r'<meta property="og:description" content="[^"]*">', lambda m: f'<meta property="og:description" content="{esc(desc)}">', h, count=1)
+              graph = {"@context": "https://schema.org", "@graph": schemas}
+              sj = json.dumps(graph, ensure_ascii=False).replace("</", "<\\/")
+              rep("</head>", f'<link rel="canonical" href="{url}">\n<meta property="og:url" content="{url}">\n<script type="application/ld+json">{sj}</script>\n</head>')
+              rep('<h1 id="post-title"></h1>', f'<h1 id="post-title">{esc(title)}</h1>')
+              rep('<span id="post-date"></span>', f'<span id="post-date">{datestr}</span>')
+              rep('<div id="dynamic-body"></div>', f'<div id="dynamic-body">{body}</div>')
+              rep('<div id="loader" class="modern-loader">', '<div id="loader" class="modern-loader" style="display:none;">')
+              rep('id="main-content" style="display:none;"', 'id="main-content" style="display:block;"')
+              # make relative links root-relative (page lives in /p/<col>/)
+              h = re.sub(r'(href|src)="(?!https?:|//|/|#|javascript:|mailto:|tel:|data:)([^"]+)"', lambda m: f'{m.group(1)}="/{m.group(2)}"', h)
+              return url, h, dt
+
+          urls = []
+          n = 0
+          for col in ("jobs", "admit", "result"):
+              docs = fetch(col)
+              os.makedirs(os.path.join(REPO, "p", col), exist_ok=True)
+              for d in docs:
+                  f = d.get("fields", {})
+                  title = sv(f, "title").strip()
+                  slug = sv(f, "slug").strip() or d["name"].rsplit("/", 1)[-1]
+                  det = sv(f, "details")
+                  if not title or not det or not re.fullmatch(r"[A-Za-z0-9._-]+", slug):
+                      print("skip", col, slug[:60]); continue
+                  url, h, dt = build(col, title, slug, sv(f, "timestamp"), det)
+                  path = os.path.join(REPO, "p", col, slug + ".html")
+                  old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+                  if old != h:
+                      open(path, "w", encoding="utf-8").write(h); n += 1
+                  urls.append((url, (dt or datetime.now(timezone.utc)).astimezone(IST).strftime("%Y-%m-%d")))
+                  if LIMIT and len(urls) >= LIMIT: break
+              if LIMIT and len(urls) >= LIMIT: break
+          urls.sort()
+          sm = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "".join(
+              f"<url><loc>{u}</loc><lastmod>{d}</lastmod></url>\n" for u, d in urls) + "</urlset>\n"
+          open(os.path.join(REPO, "sitemap-posts.xml"), "w", encoding="utf-8").write(sm)
+          print("pages", len(urls), "written/changed", n)
+          PYEOF
+          python3 gen_static_pages.py website-repo
+
+      - name: Commit once (batched)
+        run: |
+          cd website-repo
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add p sitemap-posts.xml
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Static post pages: auto-generated"
+          for i in 1 2 3 4; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 10
+          done
+          exit 1
