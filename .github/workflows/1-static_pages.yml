@@ -51,13 +51,22 @@ jobs:
 
           def esc(s): return html.escape(s, quote=True)
 
+          UPDATE_SUFFIXES = ("last date today", "last date extended", "date extended", "date extend", "last date", "form restarted", "form reopen", "reopen", "re-open")
+          def base_slug(title):
+              tl = title.lower().replace("\u2013", "-").replace("\u2014", "-")
+              for suf in UPDATE_SUFFIXES:
+                  tl = re.sub(r"\s*-\s*" + re.escape(suf) + r"\s*$", "", tl)
+                  tl = re.sub(r"\s+" + re.escape(suf) + r"\s*$", "", tl)
+              return re.sub(r"[^a-z0-9]+", "-", tl).strip("-")
+
           def plain(s):
               s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s, flags=re.S | re.I)
               s = re.sub(r"<[^>]+>", " ", s)
               return re.sub(r"\s+", " ", html.unescape(s)).strip()
 
-          def build(col, title, slug, ts, details):
+          def build(col, title, slug, ts, details, canon_slug=None):
               url = f"{SITE}/p/{col}/{slug}.html"
+              canon_url = f"{SITE}/p/{col}/{canon_slug}.html" if canon_slug else url
               dt = datetime.fromisoformat(ts.replace("Z", "+00:00")) if ts else None
               datestr = dt.astimezone(IST).strftime("%d %b %Y") if dt else "Recent"
               iso = dt.isoformat() if dt else ""
@@ -116,7 +125,7 @@ jobs:
               h = re.sub(r'<meta property="og:description" content="[^"]*">', lambda m: f'<meta property="og:description" content="{esc(desc)}">', h, count=1)
               graph = {"@context": "https://schema.org", "@graph": schemas}
               sj = json.dumps(graph, ensure_ascii=False).replace("</", "<\\/")
-              rep("</head>", f'<link rel="canonical" href="{url}">\n<meta property="og:url" content="{url}">\n<script type="application/ld+json">{sj}</script>\n</head>')
+              rep("</head>", f'<link rel="canonical" href="{canon_url}">\n<meta property="og:url" content="{url}">\n<script type="application/ld+json">{sj}</script>\n</head>')
               rep('<h1 id="post-title"></h1>', f'<h1 id="post-title">{esc(title)}</h1>')
               rep('<span id="post-date"></span>', f'<span id="post-date">{datestr}</span>')
               rep('<div id="dynamic-body"></div>', f'<div id="dynamic-body">{body}</div>')
@@ -128,8 +137,16 @@ jobs:
 
           urls = []
           n = 0
+          coldocs = {col: fetch(col) for col in ("jobs", "admit", "result")}
+          colslugs = {}
+          for c, ds in coldocs.items():
+              ss = set()
+              for d in ds:
+                  f0 = d.get("fields", {})
+                  ss.add(sv(f0, "slug").strip() or d["name"].rsplit("/", 1)[-1])
+              colslugs[c] = ss
           for col in ("jobs", "admit", "result"):
-              docs = fetch(col)
+              docs = coldocs[col]
               os.makedirs(os.path.join(REPO, "p", col), exist_ok=True)
               for d in docs:
                   f = d.get("fields", {})
@@ -138,12 +155,15 @@ jobs:
                   det = sv(f, "details")
                   if not title or not det or not re.fullmatch(r"[A-Za-z0-9._-]+", slug):
                       print("skip", col, slug[:60]); continue
-                  url, h, dt = build(col, title, slug, sv(f, "timestamp"), det)
+                  bslug = base_slug(title)
+                  canon_slug = bslug if bslug != slug and bslug in colslugs[col] else None
+                  url, h, dt = build(col, title, slug, sv(f, "timestamp"), det, canon_slug)
                   path = os.path.join(REPO, "p", col, slug + ".html")
                   old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
                   if old != h:
                       open(path, "w", encoding="utf-8").write(h); n += 1
-                  urls.append((url, (dt or datetime.now(timezone.utc)).astimezone(IST).strftime("%Y-%m-%d")))
+                  if canon_slug is None:
+                      urls.append((url, (dt or datetime.now(timezone.utc)).astimezone(IST).strftime("%Y-%m-%d")))
                   if LIMIT and len(urls) >= LIMIT: break
               if LIMIT and len(urls) >= LIMIT: break
           urls.sort()
