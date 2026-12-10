@@ -53,7 +53,7 @@ def create_slug(title):
     slug = re.sub(r'[^a-z0-9]+', '-', title.lower())
     return slug.strip('-')
 
-UPDATE_SUFFIXES = ("last date today", "last date extended", "date extended", "date extend", "last date", "form restarted", "form reopen", "reopen", "re-open")
+UPDATE_SUFFIXES = ("last date today", "last date extended", "date extended", "date extend", "last date", "form restarted", "form reopen", "reopen", "re-open", "apply start", "form start", "start")
 def base_slug(title):
     tl = (title or "").lower().replace("\u2013", "-").replace("\u2014", "-")
     for suf in UPDATE_SUFFIXES:
@@ -373,110 +373,91 @@ def run_automation():
 
 
 # --- 7. AUTOMATIC SITEMAP GENERATOR ---
+import datetime as _dt
+
+_MONTHS = {}
+for _i, _m in enumerate(["january", "february", "march", "april", "may", "june", "july",
+                         "august", "september", "october", "november", "december"], start=1):
+    _MONTHS[_m] = _i
+    _MONTHS[_m[:3]] = _i
+
+
+def parse_last_date(text):
+    if not text:
+        return None
+    for pat in ("Online Apply Last Date[ ]*:[ ]*([0-9]{1,2}[ ]+[A-Za-z]+[ ]+[0-9]{4})",
+                "Last Date[ ]*:[ ]*([0-9]{1,2}[ ]+[A-Za-z]+[ ]+[0-9]{4})"):
+        m = re.search(pat, text, flags=re.I)
+        if not m:
+            continue
+        parts = " ".join(m.group(1).split()).split(" ")
+        if len(parts) != 3:
+            continue
+        mon = _MONTHS.get(parts[1].lower())
+        if not mon:
+            continue
+        try:
+            return _dt.date(int(parts[2]), mon, int(parts[0]))
+        except Exception:
+            continue
+    return None
+
+
 def generate_sitemap(db):
-    import datetime
-    print("⏳ Generating Sitemap...")
-    
-    # Aapka original static sitemap template
-    sitemap_content = """<?xml version="1.0" encoding="UTF-8"?>
-<urlset
-      xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-      xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9
-            http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd">
-<!-- created with Free Online Sitemap Generator www.xml-sitemaps.com -->
-
-<url>
-  <loc>https://jobs.studenthelpclub.in/</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>1.00</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/index.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/jobs.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/admit-cards.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/results.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/yojna.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/scholarship.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/about.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/contact.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/privacy-policy.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-<url>
-  <loc>https://jobs.studenthelpclub.in/disclaimer.html</loc>
-  <lastmod>2026-04-24T16:18:41+00:00</lastmod>
-  <priority>0.80</priority>
-</url>
-"""
-
-    today_date = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S+00:00")
-    collections = ['jobs', 'admit', 'result']
-    
-    # Firebase se dynamic posts uthana
-    for col in collections:
+    ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+    today = _dt.datetime.now(ist).date()
+    print("Generating sitemap (live pages only)...")
+    sitemap_content = chr(60) + chr(63) + "xml version=" + chr(34) + "1.0" + chr(34) + " encoding=" + chr(34) + "UTF-8" + chr(34) + chr(63) + chr(62) + chr(10)
+    sitemap_content += "<urlset xmlns=" + chr(34) + "http://www.sitemaps.org/schemas/sitemap/0.9" + chr(34) + ">" + chr(10)
+    hubs = [
+        ("https://jobs.studenthelpclub.in/", "1.00"),
+        ("https://jobs.studenthelpclub.in/jobs.html", "0.90"),
+        ("https://jobs.studenthelpclub.in/admit-cards.html", "0.90"),
+        ("https://jobs.studenthelpclub.in/results.html", "0.90"),
+        ("https://jobs.studenthelpclub.in/yojna.html", "0.70"),
+        ("https://jobs.studenthelpclub.in/scholarship.html", "0.70"),
+        ("https://jobs.studenthelpclub.in/about.html", "0.40"),
+        ("https://jobs.studenthelpclub.in/contact.html", "0.40"),
+    ]
+    for loc, prio in hubs:
+        sitemap_content += "<url><loc>" + loc + "</loc><changefreq>daily</changefreq><priority>" + prio + "</priority></url>" + chr(10)
+    kept = 0
+    skipped = 0
+    for col in ["jobs", "admit", "result"]:
         docs = list(db.collection(col).stream())
         slugset = set()
         for d0 in docs:
-            s0 = d0.to_dict().get('slug')
+            s0 = d0.to_dict().get("slug")
             if s0:
                 slugset.add(s0)
         for doc in docs:
             data = doc.to_dict()
-            slug = data.get('slug')
-            if slug:
-                b = base_slug(data.get('title', ''))
-                if b != slug and b in slugset:
+            slug = data.get("slug")
+            if not slug:
+                continue
+            b = base_slug(data.get("title", ""))
+            if b != slug and b in slugset:
+                continue
+            ts = data.get("timestamp")
+            lastmod = ts.date().isoformat() if hasattr(ts, "date") else today.isoformat()
+            if col == "jobs":
+                ld = parse_last_date(data.get("details", ""))
+                if ld is None or ld < today:
+                    skipped += 1
                     continue
-                post_url = f"https://jobs.studenthelpclub.in/p/{col}/{slug}.html"
-                sitemap_content += f"""
-<url>
-  <loc>{post_url}</loc>
-  <lastmod>{today_date}</lastmod>
-  <priority>0.80</priority>
-</url>"""
-
-    sitemap_content += "\n</urlset>"
-
-    # XML File ko save karna
+                prio = "0.90"
+            else:
+                if hasattr(ts, "date") and (today - ts.date()).days > 120:
+                    skipped += 1
+                    continue
+                prio = "0.70"
+            post_url = "https://jobs.studenthelpclub.in/p/" + col + "/" + slug + ".html"
+            sitemap_content += "<url><loc>" + post_url + "</loc><lastmod>" + lastmod + "</lastmod><priority>" + prio + "</priority></url>" + chr(10)
+            kept += 1
+    sitemap_content += "</urlset>" + chr(10)
     with open("sitemap.xml", "w", encoding="utf-8") as file:
         file.write(sitemap_content)
-    
-    print("✅ Sitemap automatically generated as sitemap.xml!")
-
+    print("Sitemap generated: " + str(kept) + " live URLs kept, " + str(skipped) + " expired/stale URLs left out.")
 
 # SCRIPT START HONE KA ASLI POINT YAHAN HAI 👇
 if __name__ == "__main__":
