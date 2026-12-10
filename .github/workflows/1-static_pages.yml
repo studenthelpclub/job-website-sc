@@ -33,6 +33,7 @@ jobs:
           LIMIT = int(sys.argv[2]) if len(sys.argv) > 2 else 0
           tpl = open(os.path.join(REPO, "post.html"), encoding="utf-8").read()
           IST = timezone(timedelta(hours=5, minutes=30))
+          Q = chr(34)
 
           def fetch(col):
               out, token = [], None
