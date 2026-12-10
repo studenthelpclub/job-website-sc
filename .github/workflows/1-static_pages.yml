@@ -283,6 +283,13 @@ jobs:
               print("sitemap.xml updated, urls kept", kept)
           else:
               print("sitemap.xml unchanged, urls kept", kept)
+          _sum = os.environ.get("GITHUB_STEP_SUMMARY")
+          if _sum:
+              with open(_sum, "a", encoding="utf-8") as _sf:
+                  _sf.write(f"### Static pages run\n")
+                  _sf.write(f"- sitemap.xml: {kept} urls kept, lastmod taken from each post date\n")
+                  _sf.write(f"- sitemap-posts.xml: {len(urls)} urls\n")
+                  _sf.write(f"- live job links: {len(live_links)}\n")
           urls.sort()
           sm = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "".join(
               f"<url><loc>{u}</loc><lastmod>{d}</lastmod></url>\n" for u, d in urls) + "</urlset>\n"
