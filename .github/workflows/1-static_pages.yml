@@ -33,7 +33,6 @@ jobs:
           LIMIT = int(sys.argv[2]) if len(sys.argv) > 2 else 0
           tpl = open(os.path.join(REPO, "post.html"), encoding="utf-8").read()
           IST = timezone(timedelta(hours=5, minutes=30))
-          Q = chr(34)
 
           def fetch(col):
               out, token = [], None
@@ -66,12 +65,12 @@ jobs:
               return re.sub(r"\s+", " ", html.unescape(s)).strip()
 
           def last_date(details):
-              for pat in ("Online Apply Last Date[ ]*:[ ]*([0-9]{1,2}[ ]+[A-Za-z]+[ ]+[0-9]{4})",
-                          "Last Date[ ]*:[ ]*([0-9]{1,2}[ ]+[A-Za-z]+[ ]+[0-9]{4})"):
+              for pat in (r"Online Apply Last Date\s*:\s*([0-9]{1,2}\s+[A-Za-z]+\s+[0-9]{4})",
+                          r"Last Date\s*:\s*([0-9]{1,2}\s+[A-Za-z]+\s+[0-9]{4})"):
                   m = re.search(pat, details or "", flags=re.I)
                   if m:
                       for fmt in ("%d %B %Y", "%d %b %Y"):
-                          try: return datetime.strptime(" ".join(m.group(1).split()), fmt).date()
+                          try: return datetime.strptime(re.sub(r"\s+", " ", m.group(1).strip()), fmt).date()
                           except Exception: pass
               return None
           TODAY = datetime.now(IST).date()
@@ -121,12 +120,12 @@ jobs:
                   if valid: job_schema["validThrough"] = valid
                   schemas.append(job_schema)
                   if valid and datetime.strptime(valid, "%Y-%m-%d").date() < TODAY:
-                      _ll = "".join("<li><a href=" + Q + "/p/jobs/" + sx + ".html" + Q + ">" + esc(tx) + "</a> - last date " + dx + "</li>" for sx, tx, dx, _lx in (live_links or [])[:6])
-                      _note = ("<div style=" + Q + "margin-top:10px;" + Q + "><b>Recruitments open right now:</b><ul style=" + Q + "margin:8px 0 0 18px;" + Q + ">" + _ll + "</ul></div>") if _ll else ""
-                      body = ("<div style=" + Q + "padding:16px; background:#fdecea; border-left:5px solid #c0392b; margin-bottom:20px; border-radius:0 8px 8px 0;" + Q + ">"
-                              + "<b style=" + Q + "color:#c0392b;" + Q + ">This recruitment is closed.</b> The last date to apply was " + valid + ". "
-                              + "The dates, fee, eligibility and official links below are kept for reference."
-                              + _note + "</div>") + body
+                      ll = "".join(f'<li><a href="/p/jobs/{sx}.html">{esc(tx)}</a> &ndash; last date {dx}</li>' for sx, tx, dx, _lx in (live_links or [])[:6])
+                      body = ('<div style="padding:16px; background:#fdecea; border-left:5px solid #c0392b; margin-bottom:20px; border-radius:0 8px 8px 0;">'
+                              f'<b style="color:#c0392b;">This recruitment is closed.</b> The last date to apply was {valid}. '
+                              'The dates, fee, eligibility and official links below are kept for reference.'
+                              + (f'<div style="margin-top:10px;"><b>Recruitments open right now:</b><ul style="margin:8px 0 0 18px;">{ll}</ul></div>' if ll else '')
+                              + '</div>') + body
               faqs = re.findall(r"<b[^>]*>Q\.\s*(.*?)</b><br>\s*<span[^>]*><b>Ans:</b>\s*(.*?)</span>", body, flags=re.S)
               faqs = [(plain(q), plain(a)) for q, a in faqs]
               faqs = [(q, a) for q, a in faqs if q and a]
@@ -206,18 +205,28 @@ jobs:
                   if LIMIT and len(urls) >= LIMIT: break
               if LIMIT and len(urls) >= LIMIT: break
           idx_path = os.path.join(REPO, "index.html")
+          A, B = "<!-- LIVE-JOBS:START -->", "<!-- LIVE-JOBS:END -->"
           if os.path.exists(idx_path) and live_links:
               idx = open(idx_path, encoding="utf-8").read()
-              _A = "<!-- LIVE-JOBS:START -->"
-              _B = "<!-- LIVE-JOBS:END -->"
-              _i = idx.find(_A)
-              _j = idx.find(_B, _i) if _i != -1 else -1
-              if _i != -1 and _j != -1:
-                  _items = "".join("<li><a href=" + Q + "/p/jobs/" + sx + ".html" + Q + ">" + esc(tx) + "</a> <span style=" + Q + "color:#b91c1c; font-weight:600;" + Q + ">Last date: " + dx + "</span></li>" + chr(10) for sx, tx, dx, _lx in live_links[:30])
-                  _new = idx[:_i] + _A + chr(10) + _items + _B + idx[_j + len(_B):]
-                  if _new != idx:
-                      open(idx_path, "w", encoding="utf-8").write(_new)
+              if A in idx and B in idx:
+                  items = "".join(
+                      f'<li><a href="/p/jobs/{sx}.html">{esc(tx)}</a> <span style="color:#b91c1c; font-weight:600;">Last date: {dx}</span></li>\n'
+                      for sx, tx, dx, _lx in live_links[:30])
+                  new_idx = re.sub(re.escape(A) + r".*?" + re.escape(B), lambda m: A + "\n" + items + B, idx, count=1, flags=re.S)
+                  if new_idx != idx:
+                      open(idx_path, "w", encoding="utf-8").write(new_idx)
                       print("homepage live list updated:", min(len(live_links), 30))
+          jobs_path = os.path.join(REPO, "jobs.html")
+          if os.path.exists(jobs_path) and live_links:
+              jp = open(jobs_path, encoding="utf-8").read()
+              if A in jp and B in jp:
+                  jitems = "".join(
+                      f'<li><a href="/p/jobs/{sx}.html"><span class="post-title">{esc(tx)}</span> <span class="date"><i class="far fa-calendar-alt" style="font-size:12px;" aria-hidden="true"></i> Last date: {dx}</span></a></li>\n'
+                      for sx, tx, dx, _lx in live_links[:30])
+                  new_jp = re.sub(re.escape(A) + r".*?" + re.escape(B), lambda m: A + "\n" + jitems + B, jp, count=1, flags=re.S)
+                  if new_jp != jp:
+                      open(jobs_path, "w", encoding="utf-8").write(new_jp)
+                      print("jobs page live list updated:", min(len(live_links), 30))
           urls.sort()
           sm = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "".join(
               f"<url><loc>{u}</loc><lastmod>{d}</lastmod></url>\n" for u, d in urls) + "</urlset>\n"
@@ -231,7 +240,7 @@ jobs:
           cd website-repo
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add p sitemap-posts.xml index.html
+          git add p sitemap-posts.xml index.html jobs.html
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -m "Static post pages: auto-generated"
           for i in 1 2 3 4; do
