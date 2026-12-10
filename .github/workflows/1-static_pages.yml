@@ -112,14 +112,16 @@ jobs:
                   else:
                       mo2 = re.search(r"confirm from the (.+?) official website", body)
                       if mo2: org = mo2.group(1).strip()
-                  job_schema = {"@type": "JobPosting", "title": title, "datePosted": iso,
-                        "description": plain(body)[:4500],
-                        "mainEntityOfPage": url,
-                        "hiringOrganization": {"@type": "Organization", "name": org or "See official notification", "sameAs": orgurl or url},
-                        "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressCountry": "IN"}}}
-                  if valid: job_schema["validThrough"] = valid
-                  schemas.append(job_schema)
-                  if valid and datetime.strptime(valid, "%Y-%m-%d").date() < TODAY:
+                  is_closed = bool(valid) and datetime.strptime(valid, "%Y-%m-%d").date() < TODAY
+                  if not is_closed:
+                      job_schema = {"@type": "JobPosting", "title": title, "datePosted": iso,
+                            "description": plain(body)[:4500],
+                            "mainEntityOfPage": url,
+                            "hiringOrganization": {"@type": "Organization", "name": org or "See official notification", "sameAs": orgurl or url},
+                            "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressCountry": "IN"}}}
+                      if valid: job_schema["validThrough"] = valid
+                      schemas.append(job_schema)
+                  if is_closed:
                       ll = "".join(f'<li><a href="/p/jobs/{sx}.html">{esc(tx)}</a> &ndash; last date {dx}</li>' for sx, tx, dx, _lx in (live_links or [])[:6])
                       body = ('<div style="padding:16px; background:#fdecea; border-left:5px solid #c0392b; margin-bottom:20px; border-radius:0 8px 8px 0;">'
                               f'<b style="color:#c0392b;">This recruitment is closed.</b> The last date to apply was {valid}. '
