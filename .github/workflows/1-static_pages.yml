@@ -229,6 +229,60 @@ jobs:
                   if new_jp != jp:
                       open(jobs_path, "w", encoding="utf-8").write(new_jp)
                       print("jobs page live list updated:", min(len(live_links), 30))
+          # Root sitemap.xml, same rules as final_auto_post.py: live jobs only, real lastmod.
+          # Generated here as well so the sitemap never depends on the hourly scraper's cron,
+          # which GitHub drops most hours; this workflow runs four times a day.
+          HUBS = [("https://jobs.studenthelpclub.in/", "1.00"),
+                  ("https://jobs.studenthelpclub.in/jobs.html", "0.90"),
+                  ("https://jobs.studenthelpclub.in/admit-cards.html", "0.90"),
+                  ("https://jobs.studenthelpclub.in/results.html", "0.90"),
+                  ("https://jobs.studenthelpclub.in/yojna.html", "0.70"),
+                  ("https://jobs.studenthelpclub.in/scholarship.html", "0.70"),
+                  ("https://jobs.studenthelpclub.in/about.html", "0.40"),
+                  ("https://jobs.studenthelpclub.in/contact.html", "0.40")]
+          smx = ['<?xml version="1.0" encoding="UTF-8"?>',
+                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+          for _loc, _prio in HUBS:
+              smx.append(f"<url><loc>{_loc}</loc><changefreq>daily</changefreq><priority>{_prio}</priority></url>")
+          kept = 0
+          for col in ("jobs", "admit", "result"):
+              docs = coldocs[col]
+              _slugset = set()
+              for _d in docs:
+                  _s = sv(_d.get("fields", {}), "slug").strip()
+                  if _s: _slugset.add(_s)
+              for _d in docs:
+                  _f = _d.get("fields", {})
+                  _title = sv(_f, "title").strip()
+                  _slug = sv(_f, "slug").strip()
+                  if not _slug: continue
+                  _b = base_slug(_title)
+                  if _b != _slug and _b in _slugset: continue
+                  _ts = sv(_f, "timestamp")
+                  try:
+                      _lmd = datetime.fromisoformat(_ts.replace("Z", "+00:00")).astimezone(IST).date().isoformat()
+                      _age = (TODAY - datetime.fromisoformat(_ts.replace("Z", "+00:00")).date()).days
+                  except Exception:
+                      _lmd, _age = TODAY.isoformat(), 0
+                  if col == "jobs":
+                      _ld = last_date(sv(_f, "details"))
+                      if _ld is None or _ld < TODAY: continue
+                      _prio = "0.90"
+                  else:
+                      if _age > 120: continue
+                      _prio = "0.70"
+                  smx.append(f"<url><loc>https://jobs.studenthelpclub.in/p/{col}/{_slug}.html</loc>"
+                             f"<lastmod>{_lmd}</lastmod><priority>{_prio}</priority></url>")
+                  kept += 1
+          smx.append("</urlset>")
+          _sm_path = os.path.join(REPO, "sitemap.xml")
+          _sm_new = "\n".join(smx) + "\n"
+          _sm_old = open(_sm_path, encoding="utf-8").read() if os.path.exists(_sm_path) else None
+          if _sm_old != _sm_new:
+              open(_sm_path, "w", encoding="utf-8").write(_sm_new)
+              print("sitemap.xml updated, urls kept", kept)
+          else:
+              print("sitemap.xml unchanged, urls kept", kept)
           urls.sort()
           sm = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "".join(
               f"<url><loc>{u}</loc><lastmod>{d}</lastmod></url>\n" for u, d in urls) + "</urlset>\n"
@@ -242,7 +296,7 @@ jobs:
           cd website-repo
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add p sitemap-posts.xml index.html jobs.html
+          git add p sitemap-posts.xml sitemap.xml index.html jobs.html
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -m "Static post pages: auto-generated"
           for i in 1 2 3 4; do
