@@ -61,6 +61,7 @@ OVERRIDES = {
         "replace": [("Last Date Today", "Applications Closed on 18 December 2026"),
                     ("Last date Today", "Applications Closed on 18 December 2026")],
         "official": "https://afcat.edcil.co.in/",
+        "apply_text": "Applications closed on 18 December 2026",
     },
 }
 
@@ -93,6 +94,9 @@ def sanitize(details, title, slug=""):
     apply_open = bool(re.search(r'<b>\s*(Apply Online|Online Application|Registration)\s*</b>[\s\S]{0,80}?<a href=', details))
     if not apply_open and re.search(r'(?i)online\s+form', title):
         title = re.sub(r'(?i)online\s+form', 'Vacancy', title)
+    if ov and ov.get("apply_text"):
+        details = re.sub(r'(<b>\s*Apply Online\s*</b></td><td[^>]*>)[\s\S]*?(</td>)',
+                         lambda m: m.group(1) + ov["apply_text"] + m.group(2), details, count=1)
     if ov and ov.get("official"):
         details = re.sub(r'(<b>\s*Official Website\s*</b></td><td[^>]*><a href=")[^"]+(")',
                          lambda m: m.group(1) + ov["official"] + m.group(2), details)
