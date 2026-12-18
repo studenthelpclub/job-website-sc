@@ -1,0 +1,43 @@
+name: SHC Static Post Pages (fixed Apply links)
+
+on:
+  schedule:
+    - cron: '35 1,7,13,19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: static-post-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Website Repo
+        uses: actions/checkout@v4
+        with:
+          repository: 'studenthelpclub/job.studenthelpclub.github.io'
+          token: ${{ secrets.WEBSITE_PAT }}
+          path: 'website-repo'
+
+      - name: Checkout generator
+        uses: actions/checkout@v4
+        with:
+          path: 'gen'
+
+      - name: Generate static post pages
+        run: python3 gen/gen_static_pages_fixed.py website-repo
+
+      - name: Commit once (batched)
+        run: |
+          cd website-repo
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add p sitemap-posts.xml sitemap-main.xml index.html jobs.html
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Static post pages: auto-generated"
+          for i in 1 2 3 4; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 10
+          done
+          exit 1
