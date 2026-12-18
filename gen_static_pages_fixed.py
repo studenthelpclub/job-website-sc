@@ -52,11 +52,28 @@ OFFICIAL_MARKERS = (".gov.in", ".nic.in", ".ac.in", ".edu", "indianrailways.gov.
 # until an official CEN or notification exists. Add the slug here to hold one back.
 HOLD = {"railway-rrb-group-d-online-form-2027-35-600-posts"}
 
+# Verified corrections for individual posts, keyed by slug. Each entry records what the official
+# source says. afcat-01-2027: the official portal https://afcat.edcil.co.in/ states that the last
+# date was extended from 11 Dec 2026 to 18 Dec 2026, so the window closed on 18 December 2026.
+OVERRIDES = {
+    "afcat-01-2027-batch-online-form-last-date-today": {
+        "title": "AFCAT 01/2027 Application Closed on 18 December 2026",
+        "replace": [("Last Date Today", "Applications Closed on 18 December 2026"),
+                    ("Last date Today", "Applications Closed on 18 December 2026")],
+        "official": "https://afcat.edcil.co.in/",
+    },
+}
+
 def _official(href):
     h = (href or "").lower()
     return any(o in h for o in OFFICIAL_MARKERS) and not any(w in h for w in WA_MARKERS)
 
-def sanitize(details, title):
+def sanitize(details, title, slug=""):
+    ov = OVERRIDES.get(slug)
+    if ov:
+        title = ov.get("title", title)
+        for _a, _b in ov.get("replace", []):
+            details = details.replace(_a, _b)
     row_re = re.compile(r'<tr><td[^>]*><b>([^<]{2,60})</b></td><td[^>]*><a href="([^"]+)"[^>]*>[^<]*</a></td></tr>')
     def fix_row(m):
         row, label, href = m.group(0), m.group(1), m.group(2)
@@ -65,7 +82,7 @@ def sanitize(details, title):
             return row
         if _official(href):
             return row
-        msg = "Applications not open yet" if ("apply" in lab or "registration" in lab) else "Link not available yet"
+        msg = "Official application link is not verified" if ("apply" in lab or "registration" in lab) else "Official link is not verified"
         return f'<tr><td style="padding: 12px;"><b>{label}</b></td><td style="padding: 12px;">{msg}</td></tr>'
     details = row_re.sub(fix_row, details)
     # copy defects
@@ -76,6 +93,9 @@ def sanitize(details, title):
     apply_open = bool(re.search(r'<b>\s*(Apply Online|Online Application|Registration)\s*</b>[\s\S]{0,80}?<a href=', details))
     if not apply_open and re.search(r'(?i)online\s+form', title):
         title = re.sub(r'(?i)online\s+form', 'Vacancy', title)
+    if ov and ov.get("official"):
+        details = re.sub(r'(<b>\s*Official Website\s*</b></td><td[^>]*><a href=")[^"]+(")',
+                         lambda m: m.group(1) + ov["official"] + m.group(2), details)
     return details, title
 
 def last_date(details):
@@ -90,7 +110,7 @@ def last_date(details):
 TODAY = datetime.now(IST).date()
 
 def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
-    details, title = sanitize(details, title)
+    details, title = sanitize(details, title, slug)
     url = f"{SITE}/p/{col}/{slug}.html"
     canon_url = f"{SITE}/p/{col}/{canon_slug}.html" if canon_slug else url
     dt = datetime.fromisoformat(ts.replace("Z", "+00:00")) if ts else None
