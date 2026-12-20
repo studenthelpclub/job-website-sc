@@ -102,14 +102,25 @@ def sanitize(details, title, slug=""):
                          lambda m: m.group(1) + ov["official"] + m.group(2), details)
     return details, title
 
+_DATE_LABELS = (r"Application\s+Last\s+Date",
+                r"Online\s+Apply\s+Last\s+Date",
+                r"Online\s+Application\s+Last\s+Date",
+                r"Apply\s+Last\s+Date",
+                r"Last\s+Date\s+(?:to\s+Apply|for\s+Online)",
+                r"(?<!Fee Payment )(?<!Fee )Last\s+Date")
+
 def last_date(details):
-    for pat in (r"Online Apply Last Date\s*:\s*([0-9]{1,2}\s+[A-Za-z]+\s+[0-9]{4})",
-                r"Last Date\s*:\s*([0-9]{1,2}\s+[A-Za-z]+\s+[0-9]{4})"):
-        m = re.search(pat, details or "", flags=re.I)
-        if m:
+    txt = re.sub(r"<[^>]+>", " ", details or "")
+    txt = re.sub(r"\s+", " ", txt)
+    for lab in _DATE_LABELS:
+        for m in re.finditer(lab + r"\s*[:\uff1a-]?\s*([0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})", txt, flags=re.I):
             for fmt in ("%d %B %Y", "%d %b %Y"):
-                try: return datetime.strptime(re.sub(r"\s+", " ", m.group(1).strip()), fmt).date()
-                except Exception: pass
+                try:
+                    d = datetime.strptime(re.sub(r"\s+", " ", m.group(1).strip()), fmt).date()
+                except Exception:
+                    continue
+                if d.year >= 2026:
+                    return d
     return None
 TODAY = datetime.now(IST).date()
 
@@ -127,12 +138,7 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
     tail = {"jobs": "Vacancy, eligibility, fee and official apply link.",
             "admit": "Download link, exam city and official notification.",
             "result": "Score, cut-off and official link."}[col]
-    _lastd = None
-    _mvd = re.search(r"Online Apply Last Date\s*:\s*([0-9]{1,2}\s+[A-Za-z]+\s+[0-9]{4})", details)
-    if _mvd:
-        for _fmt in ("%d %B %Y", "%d %b %Y"):
-            try: _lastd = datetime.strptime(_mvd.group(1).strip(), _fmt).date(); break
-            except Exception: pass
+    _lastd = last_date(details) if col == "jobs" else None
     if col == "jobs" and _lastd:
         _lds = _lastd.strftime("%d %b %Y")
         if _lastd < TODAY:
@@ -140,7 +146,7 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
         else:
             desc = f"Open. Last date {_lds}. {title}. {tail}"
     elif col == "jobs":
-        desc = f"{title}. Applications not open yet, dates to be announced. {tail}"
+        desc = f"{title}. Apply dates not verified. {tail}"
     else:
         desc = f"{title}. Updated {datestr}. {tail}"
     if len(desc) > 158: desc = desc[:155].rsplit(" ", 1)[0] + "..."
