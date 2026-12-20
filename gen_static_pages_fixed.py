@@ -135,8 +135,10 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
             except Exception: pass
     if col == "jobs" and _lastd:
         _lds = _lastd.strftime("%d %b %Y")
-        _state = "closed" if _lastd < TODAY else "open"
-        desc = f"Last date {_lds} ({_state}). {title}. {tail}"
+        if _lastd < TODAY:
+            desc = f"Closed. Last date was {_lds}. {title}. {tail}"
+        else:
+            desc = f"Open. Last date {_lds}. {title}. {tail}"
     elif col == "jobs":
         desc = f"{title}. Applications not open yet, dates to be announced. {tail}"
     else:
