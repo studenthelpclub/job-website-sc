@@ -256,11 +256,18 @@ def run_automation():
     headers = {"User-Agent": "Mozilla/5.0"}
     
     try:
-        response = requests.get(url, headers=headers)
-        soup = BeautifulSoup(response.text, 'html.parser')
+        response = requests.get(url, headers=headers, timeout=30)
     except Exception as e:
         print("❌ Website load nahi hui:", e)
-        return
+        print("::warning title=Scrape source unreachable::sarkariresult.com.cm did not load (" + str(e)[:200] + "). No new posts were scraped this run. The sitemap is generated from Firestore anyway, so it cannot go stale.")
+        generate_sitemap(db)
+        return False
+    if response.status_code != 200:
+        print("❌ Source site ne HTTP " + str(response.status_code) + " diya")
+        print("::warning title=Scrape source returned HTTP " + str(response.status_code) + "::No new posts were scraped this run. The sitemap is generated from Firestore anyway, so it cannot go stale.")
+        generate_sitemap(db)
+        return False
+    soup = BeautifulSoup(response.text, 'html.parser')
 
     # Ab ID ki zaroorat nahi hai, script strictly headings padhegi
     categories = [
@@ -376,7 +383,9 @@ def run_automation():
     print("\n🎉 MASTER AUTOMATION COMPLETELY FINISHED! Aapka portal ab puri tarah auto-update ho gaya hai.")
     
     # SITEMAP FUNCTION KO YAHAN CALL KARNA HAI 👇
+    # Sitemap is built from Firestore, so it reflects the live store, not today's scrape result.
     generate_sitemap(db)
+    return True
 
 
 # --- 7. AUTOMATIC SITEMAP GENERATOR ---
@@ -468,5 +477,7 @@ def generate_sitemap(db):
 
 # SCRIPT START HONE KA ASLI POINT YAHAN HAI 👇
 if __name__ == "__main__":
-    run_automation()
+    _scrape_ok = run_automation()
+    if _scrape_ok is False:
+        print("⚠️ Scrape step did not run this time; the sitemap was still refreshed from Firestore.")
     
