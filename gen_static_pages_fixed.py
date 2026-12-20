@@ -120,10 +120,27 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
     dt = datetime.fromisoformat(ts.replace("Z", "+00:00")) if ts else None
     datestr = dt.astimezone(IST).strftime("%d %b %Y") if dt else "Recent"
     iso = dt.isoformat() if dt else ""
-    tail = {"jobs": "Check last date, vacancy, eligibility, age limit, fee and direct apply link.",
-            "admit": "Check admit card or exam date status, how to download and official link.",
-            "result": "Check result, answer key or cut-off status, how to check and official link."}[col]
-    desc = f"{title}. {tail}"
+    # The snippet has to answer "is this the recruitment I mean, and is it still live" before it is
+    # cut off. So the status and the date come first, the subject next, and the brand is not in the
+    # title at all: Google already shows the site name, and the 20 characters it used to take are
+    # better spent on the subject and the status.
+    tail = {"jobs": "Vacancy, eligibility, fee and official apply link.",
+            "admit": "Download link, exam city and official notification.",
+            "result": "Score, cut-off and official link."}[col]
+    _lastd = None
+    _mvd = re.search(r"Online Apply Last Date\s*:\s*([0-9]{1,2}\s+[A-Za-z]+\s+[0-9]{4})", details)
+    if _mvd:
+        for _fmt in ("%d %B %Y", "%d %b %Y"):
+            try: _lastd = datetime.strptime(_mvd.group(1).strip(), _fmt).date(); break
+            except Exception: pass
+    if col == "jobs" and _lastd:
+        _lds = _lastd.strftime("%d %b %Y")
+        _state = "closed" if _lastd < TODAY else "open"
+        desc = f"Last date {_lds} ({_state}). {title}. {tail}"
+    elif col == "jobs":
+        desc = f"{title}. Applications not open yet, dates to be announced. {tail}"
+    else:
+        desc = f"{title}. Updated {datestr}. {tail}"
     if len(desc) > 158: desc = desc[:155].rsplit(" ", 1)[0] + "..."
     body = details.replace("display:flex; gap:10px; flex-wrap:wrap;", "display:flex; flex-direction:column; gap:25px;")
     body = body.replace("<table", '<div class="table-wrapper"><table').replace("</table>", "</table></div>")
@@ -178,9 +195,10 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
         nonlocal h
         assert a in h, a[:60]
         h = h.replace(a, b, 1)
-    rep('<title id="dynamic-seo-title">Post Details | Student Help Club</title>', f"<title>{esc(title)} | Student Help Club</title>")
+    _t = title
+    rep('<title id="dynamic-seo-title">Post Details | Student Help Club</title>', f"<title>{esc(_t)}</title>")
     h = re.sub(r'<meta id="dynamic-seo-desc" name="description" content="[^"]*">', lambda m: f'<meta name="description" content="{esc(desc)}">', h, count=1)
-    rep('<meta property="og:title" content="Post Details | Student Help Club">', f'<meta property="og:title" content="{esc(title)} | Student Help Club">')
+    rep('<meta property="og:title" content="Post Details | Student Help Club">', f'<meta property="og:title" content="{esc(_t)}">')
     h = re.sub(r'<meta property="og:description" content="[^"]*">', lambda m: f'<meta property="og:description" content="{esc(desc)}">', h, count=1)
     graph = {"@context": "https://schema.org", "@graph": schemas}
     sj = json.dumps(graph, ensure_ascii=False).replace("</", "<\\/")
