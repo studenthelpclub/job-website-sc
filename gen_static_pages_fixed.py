@@ -123,6 +123,9 @@ def last_date(details):
                     return d
     return None
 TODAY = datetime.now(IST).date()
+# An expired job keeps its sitemap entry for this many days after its last date, because people
+# search "<exam> result" and "<exam> answer key" on the same URL for weeks after the form closes.
+EXPIRED_JOB_GRACE_DAYS = 30
 
 def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
     details, title = sanitize(details, title, slug)
@@ -268,7 +271,7 @@ for col in ("jobs", "admit", "result"):
         if canon_slug is None:
             if col == "jobs":
                 _ld = last_date(det)
-                if _ld is None or _ld < TODAY:
+                if _ld is None or _ld < TODAY - timedelta(days=EXPIRED_JOB_GRACE_DAYS):
                     continue
             urls.append((url, (dt or datetime.now(timezone.utc)).astimezone(IST).strftime("%Y-%m-%d")))
         if LIMIT and len(urls) >= LIMIT: break
@@ -323,6 +326,9 @@ for col in ("jobs", "admit", "result"):
         _title = sv(_f, "title").strip()
         _slug = sv(_f, "slug").strip()
         if not _slug: continue
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", _slug): continue
+        if _slug in HOLD: continue
+        if not os.path.exists(os.path.join(REPO, "p", col, _slug + ".html")): continue
         _b = base_slug(_title)
         if _b != _slug and _b in _slugset: continue
         _ts = sv(_f, "timestamp")
@@ -333,7 +339,7 @@ for col in ("jobs", "admit", "result"):
             _lmd, _age = TODAY.isoformat(), 0
         if col == "jobs":
             _ld = last_date(sv(_f, "details"))
-            if _ld is None or _ld < TODAY: continue
+            if _ld is None or _ld < TODAY - timedelta(days=EXPIRED_JOB_GRACE_DAYS): continue
             _prio = "0.90"
         else:
             if _age > 120: continue
