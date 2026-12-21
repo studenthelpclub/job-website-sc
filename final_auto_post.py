@@ -460,7 +460,7 @@ def generate_sitemap(db):
                 ld = parse_last_date(data.get("details", ""))
                 # An expired job keeps its sitemap entry for 30 days after its last date, so people
                 # who search "<exam> result" or "<exam> answer key" on the same URL still find it.
-                if ld is None or ld < today - timedelta(days=30):
+                if ld is None or ld < today - _dt.timedelta(days=30):
                     skipped += 1
                     continue
                 prio = "0.90"
