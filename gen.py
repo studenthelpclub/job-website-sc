@@ -1,0 +1,383 @@
+import json, os, re, sys, html, urllib.request, urllib.parse
+from datetime import datetime, timezone, timedelta
+
+KEY = "AIzaSyAv_ExAgpnZnfFuc-OjDLppmavG2Z79pnw"
+PROJECT = "web-app-410cf"
+SITE = "https://jobs.studenthelpclub.in"
+REPO = sys.argv[1]            # path to checked-out site repo
+LIMIT = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+tpl = open(os.path.join(REPO, "post.html"), encoding="utf-8").read()
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def fetch(col):
+    out, token = [], None
+    while True:
+        q = {"pageSize": 300, "key": KEY}
+        if token: q["pageToken"] = token
+        url = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents/{col}?" + urllib.parse.urlencode(q)
+        d = json.load(urllib.request.urlopen(url, timeout=60))
+        out += d.get("documents", [])
+        token = d.get("nextPageToken")
+        if not token: return out
+
+def sv(f, k):
+    v = f.get(k, {})
+    return v.get("stringValue") or v.get("timestampValue") or ""
+
+def esc(s): return html.escape(s, quote=True)
+
+UPDATE_SUFFIXES = ("last date today", "last date extended", "date extended", "date extend", "last date", "form restarted", "form reopen", "reopen", "re-open", "apply start", "form start", "start")
+def base_slug(title):
+    tl = title.lower().replace("\u2013", "-").replace("\u2014", "-")
+    for suf in UPDATE_SUFFIXES:
+        tl = re.sub(r"\s*-\s*" + re.escape(suf) + r"\s*$", "", tl)
+        tl = re.sub(r"\s+" + re.escape(suf) + r"\s*$", "", tl)
+    return re.sub(r"[^a-z0-9]+", "-", tl).strip("-")
+
+def plain(s):
+    s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s, flags=re.S | re.I)
+    s = re.sub(r"<[^>]+>", " ", s)
+    return re.sub(r"\s+", " ", html.unescape(s)).strip()
+
+# --- Link and copy sanitiser -------------------------------------------------
+# A row labelled Apply Online / Notification / Result / Admit Card may only link to an
+# official page. Anything else (a WhatsApp channel, a Telegram group, an aggregator's own
+# page) is not an application link, so the row becomes plain text instead of a button that
+# sends the reader somewhere else. The WhatsApp and Telegram rows further down the page stay
+# as they are, labelled as alerts.
+WA_MARKERS = ("whatsapp.com", "wa.me/", "t.me/", "telegram.me", "telegram.org", "whatsapp://")
+OFFICIAL_MARKERS = (".gov.in", ".nic.in", ".ac.in", ".edu", "indianrailways.gov.in", "ignou.ac.in",
+                    "ssc.gov.in", "upsc.gov.in", "ibps.in", "nta.ac.in", "rrbapply", "onlinesbi")
+# Posts whose vacancy is announced but whose application is not open must not be published
+# until an official CEN or notification exists. Add the slug here to hold one back.
+HOLD = {"railway-rrb-group-d-online-form-2027-35-600-posts"}
+
+# Verified corrections for individual posts, keyed by slug. Each entry records what the official
+# source says. afcat-01-2027: the official portal https://afcat.edcil.co.in/ states that the last
+# date was extended from 11 Dec 2026 to 18 Dec 2026, so the window closed on 18 December 2026.
+OVERRIDES = {
+    "afcat-01-2027-batch-online-form-last-date-today": {
+        "title": "AFCAT 01/2027 Application Closed on 18 December 2026",
+        "replace": [("Last Date Today", "Applications Closed on 18 December 2026"),
+                    ("Last date Today", "Applications Closed on 18 December 2026")],
+        "official": "https://afcat.edcil.co.in/",
+        "apply_text": "Applications closed on 18 December 2026",
+    },
+}
+
+def _official(href):
+    h = (href or "").lower()
+    return any(o in h for o in OFFICIAL_MARKERS) and not any(w in h for w in WA_MARKERS)
+
+
+def no_today(title, details):
+    """A title may never say "Last Date Today": that is wrong the next day. Put the real date in
+    when the post carries one, and drop the phrase entirely when it does not."""
+    if not re.search(r"(?i)last\s*date\s*today", title or ""):
+        return title
+    _ld = last_date(details)
+    if _ld:
+        return re.sub(r"(?i)last\s*date\s*today", "Last Date " + _ld.strftime("%d %b %Y"), title)
+    _t = re.sub(r"(?i)\s*[-\u2013\u2014|,:]?\s*last\s*date\s*today", "", title)
+    return re.sub(r"\s{2,}", " ", _t).strip(" -\u2013\u2014|,:")
+
+def sanitize(details, title, slug=""):
+    ov = OVERRIDES.get(slug)
+    if ov:
+        title = ov.get("title", title)
+        for _a, _b in ov.get("replace", []):
+            details = details.replace(_a, _b)
+    row_re = re.compile(r'<tr><td[^>]*><b>([^<]{2,60})</b></td><td[^>]*><a href="([^"]+)"[^>]*>[^<]*</a></td></tr>')
+    def fix_row(m):
+        row, label, href = m.group(0), m.group(1), m.group(2)
+        lab = label.lower()
+        if not any(k in lab for k in ("apply", "registration", "notification", "result", "admit")):
+            return row
+        if _official(href):
+            return row
+        msg = "Official application link is not verified" if ("apply" in lab or "registration" in lab) else "Official link is not verified"
+        return f'<tr><td style="padding: 12px;"><b>{label}</b></td><td style="padding: 12px;">{msg}</td></tr>'
+    details = row_re.sub(fix_row, details)
+    # copy defects
+    details = re.sub(r'(?i)is\s+last\s+date\s*\.', 'is not announced yet.', details)
+    details = details.replace("You can easily download the official notification, apply online, or view your result directly from the table below without searching anywhere else.",
+                              "The official notification and the current status are in the table below.")
+    # a title may not promise an online form when the application is not open
+    apply_open = bool(re.search(r'<b>\s*(Apply Online|Online Application|Registration)\s*</b>[\s\S]{0,80}?<a href=', details))
+    if not apply_open and re.search(r'(?i)online\s+form', title):
+        title = re.sub(r'(?i)online\s+form', 'Vacancy', title)
+    if ov and ov.get("apply_text"):
+        details = re.sub(r'(<b>\s*Apply Online\s*</b></td><td[^>]*>)[\s\S]*?(</td>)',
+                         lambda m: m.group(1) + ov["apply_text"] + m.group(2), details, count=1)
+    if ov and ov.get("official"):
+        details = re.sub(r'(<b>\s*Official Website\s*</b></td><td[^>]*><a href=")[^"]+(")',
+                         lambda m: m.group(1) + ov["official"] + m.group(2), details)
+    title = no_today(title, details)
+    return details, title
+
+_DATE_LABELS = (r"Application\s+Last\s+Date",
+                r"Online\s+Apply\s+Last\s+Date",
+                r"Online\s+Application\s+Last\s+Date",
+                r"Apply\s+Last\s+Date",
+                r"Last\s+Date\s+(?:to\s+Apply|for\s+Online)",
+                r"(?<!Fee Payment )(?<!Fee )Last\s+Date")
+
+def last_date(details):
+    txt = re.sub(r"<[^>]+>", " ", details or "")
+    txt = re.sub(r"\s+", " ", txt)
+    for lab in _DATE_LABELS:
+        for m in re.finditer(lab + r"\s*[:\uff1a-]?\s*([0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})", txt, flags=re.I):
+            for fmt in ("%d %B %Y", "%d %b %Y"):
+                try:
+                    d = datetime.strptime(re.sub(r"\s+", " ", m.group(1).strip()), fmt).date()
+                except Exception:
+                    continue
+                if d.year >= 2026:
+                    return d
+    return None
+TODAY = datetime.now(IST).date()
+# An expired job keeps its sitemap entry for this many days after its last date, because people
+# search "<exam> result" and "<exam> answer key" on the same URL for weeks after the form closes.
+EXPIRED_JOB_GRACE_DAYS = 30
+
+def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
+    details, title = sanitize(details, title, slug)
+    url = f"{SITE}/p/{col}/{slug}.html"
+    canon_url = f"{SITE}/p/{col}/{canon_slug}.html" if canon_slug else url
+    dt = datetime.fromisoformat(ts.replace("Z", "+00:00")) if ts else None
+    datestr = dt.astimezone(IST).strftime("%d %b %Y") if dt else "Recent"
+    iso = dt.isoformat() if dt else ""
+    # The snippet has to answer "is this the recruitment I mean, and is it still live" before it is
+    # cut off. So the status and the date come first, the subject next, and the brand is not in the
+    # title at all: Google already shows the site name, and the 20 characters it used to take are
+    # better spent on the subject and the status.
+    tail = {"jobs": "Vacancy, eligibility, fee and official apply link.",
+            "admit": "Download link, exam city and official notification.",
+            "result": "Score, cut-off and official link."}[col]
+    _lastd = last_date(details) if col == "jobs" else None
+    if col == "jobs" and _lastd:
+        _lds = _lastd.strftime("%d %b %Y")
+        if _lastd < TODAY:
+            desc = f"Closed. Last date was {_lds}. {title}. {tail}"
+        else:
+            desc = f"Open. Last date {_lds}. {title}. {tail}"
+    elif col == "jobs":
+        desc = f"{title}. Apply dates not verified. {tail}"
+    else:
+        desc = f"{title}. Updated {datestr}. {tail}"
+    if len(desc) > 158: desc = desc[:155].rsplit(" ", 1)[0] + "..."
+    body = details.replace("display:flex; gap:10px; flex-wrap:wrap;", "display:flex; flex-direction:column; gap:25px;")
+    body = body.replace("<table", '<div class="table-wrapper"><table').replace("</table>", "</table></div>")
+    if "Important Links" in body:
+        tl = ('<tr><td><b>Image Resizer (Reduce KB size)</b></td><td><a href="https://tools.studenthelpclub.in/image-resize.html" target="_blank" rel="noopener">Use Tool</a></td></tr>'
+              '<tr><td><b>Age Calculator (As on Date)</b></td><td><a href="https://tools.studenthelpclub.in/age-calculator.html" target="_blank" rel="noopener">Use Tool</a></td></tr>')
+        if "Join Telegram" in body: body = body.replace("<tr><td>Join Telegram", tl + "<tr><td>Join Telegram", 1)
+        else: body = body.replace("</table>", tl + "</table>", 1)
+    article_schema = {"@type": "Article", "headline": title,
+              "image": [SITE + "/shc-logo.jpg"], "datePublished": iso, "dateModified": iso,
+              "mainEntityOfPage": url,
+              "author": [{"@type": "Person", "name": "Vishal Kumar", "url": "https://www.studenthelpclub.in/about.html"}]}
+    schemas = [article_schema]
+    if col == "jobs":
+        mv = re.search(r"Online Apply Last Date\s*:\s*([0-9]{1,2}\s+[A-Za-z]+\s+[0-9]{4})", body)
+        valid = None
+        if mv:
+            for fmt in ("%d %B %Y", "%d %b %Y"):
+                try: valid = datetime.strptime(mv.group(1).strip(), fmt).date().isoformat(); break
+                except Exception: pass
+        org, orgurl = None, None
+        mo = re.search(r"The official website for (.+?) is (https?://[^\s<]+)", body)
+        if mo:
+            org, orgurl = mo.group(1).strip(), mo.group(2).strip()
+        else:
+            mo2 = re.search(r"confirm from the (.+?) official website", body)
+            if mo2: org = mo2.group(1).strip()
+        is_closed = bool(valid) and datetime.strptime(valid, "%Y-%m-%d").date() < TODAY
+        if not is_closed:
+            job_schema = {"@type": "JobPosting", "title": title, "datePosted": iso,
+                  "description": plain(body)[:4500],
+                  "mainEntityOfPage": url,
+                  "hiringOrganization": {"@type": "Organization", "name": org or "See official notification", "sameAs": orgurl or url},
+                  "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressCountry": "IN"}}}
+            if valid: job_schema["validThrough"] = valid
+            schemas.append(job_schema)
+        if is_closed:
+            ll = "".join(f'<li><a href="/p/jobs/{sx}.html">{esc(tx)}</a> &ndash; last date {dx}</li>' for sx, tx, dx, _lx in (live_links or [])[:6])
+            body = ('<div style="padding:16px; background:#fdecea; border-left:5px solid #c0392b; margin-bottom:20px; border-radius:0 8px 8px 0;">'
+                    f'<b style="color:#c0392b;">This recruitment is closed.</b> The last date to apply was {valid}. '
+                    'The dates, fee, eligibility and official links below are kept for reference.'
+                    + (f'<div style="margin-top:10px;"><b>Recruitments open right now:</b><ul style="margin:8px 0 0 18px;">{ll}</ul></div>' if ll else '')
+                    + '</div>') + body
+    faqs = re.findall(r"<b[^>]*>Q\.\s*(.*?)</b><br>\s*<span[^>]*><b>Ans:</b>\s*(.*?)</span>", body, flags=re.S)
+    faqs = [(plain(q), plain(a)) for q, a in faqs]
+    faqs = [(q, a) for q, a in faqs if q and a]
+    if faqs:
+        schemas.append({"@type": "FAQPage", "mainEntity": [
+              {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faqs[:10]]})
+    h = tpl
+    def rep(a, b):
+        nonlocal h
+        assert a in h, a[:60]
+        h = h.replace(a, b, 1)
+    _t = title
+    rep('<title id="dynamic-seo-title">Post Details | Student Help Club</title>', f"<title>{esc(_t)}</title>")
+    h = re.sub(r'<meta id="dynamic-seo-desc" name="description" content="[^"]*">', lambda m: f'<meta name="description" content="{esc(desc)}">', h, count=1)
+    rep('<meta property="og:title" content="Post Details | Student Help Club">', f'<meta property="og:title" content="{esc(_t)}">')
+    h = re.sub(r'<meta property="og:description" content="[^"]*">', lambda m: f'<meta property="og:description" content="{esc(desc)}">', h, count=1)
+    graph = {"@context": "https://schema.org", "@graph": schemas}
+    sj = json.dumps(graph, ensure_ascii=False).replace("</", "<\\/")
+    rep("</head>", f'<link rel="canonical" href="{canon_url}">\n<meta property="og:url" content="{url}">\n<script type="application/ld+json">{sj}</script>\n</head>')
+    rep('<h1 id="post-title"></h1>', f'<h1 id="post-title">{esc(title)}</h1>')
+    rep('<span id="post-date"></span>', f'<span id="post-date">{datestr}</span>')
+    rep('<div id="dynamic-body"></div>', f'<div id="dynamic-body">{body}</div>')
+    rep('<div id="loader" class="modern-loader">', '<div id="loader" class="modern-loader" style="display:none;">')
+    rep('id="main-content" style="display:none;"', 'id="main-content" style="display:block;"')
+    # make relative links root-relative (page lives in /p/<col>/)
+    h = re.sub(r'(href|src)="(?!https?:|//|/|#|javascript:|mailto:|tel:|data:)([^"]+)"', lambda m: f'{m.group(1)}="/{m.group(2)}"', h)
+    return url, h, dt
+
+urls = []
+n = 0
+coldocs = {col: fetch(col) for col in ("jobs", "admit", "result")}
+_jobslugs = set()
+for _d0 in coldocs["jobs"]:
+    _jobslugs.add(sv(_d0.get("fields", {}), "slug").strip())
+live_links = []
+for _d0 in coldocs["jobs"]:
+    _f0 = _d0.get("fields", {})
+    _t0 = no_today(sv(_f0, "title").strip(), sv(_f0, "details")); _s0 = sv(_f0, "slug").strip()
+    _ld0 = last_date(sv(_f0, "details"))
+    if not (_t0 and _s0 and _ld0 and _ld0 >= TODAY):
+        continue
+    _b0 = base_slug(_t0)
+    if _b0 != _s0 and _b0 in _jobslugs:
+        continue
+    live_links.append((_s0, _t0, _ld0.strftime("%d %b %Y"), _ld0))
+live_links.sort(key=lambda x: x[3])
+print("live jobs:", len(live_links))
+colslugs = {}
+for c, ds in coldocs.items():
+    ss = set()
+    for d in ds:
+        f0 = d.get("fields", {})
+        ss.add(sv(f0, "slug").strip() or d["name"].rsplit("/", 1)[-1])
+    colslugs[c] = ss
+for col in ("jobs", "admit", "result"):
+    docs = coldocs[col]
+    os.makedirs(os.path.join(REPO, "p", col), exist_ok=True)
+    for d in docs:
+        f = d.get("fields", {})
+        title = sv(f, "title").strip()
+        slug = sv(f, "slug").strip() or d["name"].rsplit("/", 1)[-1]
+        det = sv(f, "details")
+        if not title or not det or not re.fullmatch(r"[A-Za-z0-9._-]+", slug):
+            print("skip", col, slug[:60]); continue
+        if slug in HOLD:
+            print("hold", col, slug[:60]); continue
+        bslug = base_slug(title)
+        canon_slug = bslug if bslug != slug and bslug in colslugs[col] else None
+        url, h, dt = build(col, title, slug, sv(f, "timestamp"), det, canon_slug, live_links)
+        path = os.path.join(REPO, "p", col, slug + ".html")
+        old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+        if old != h:
+            open(path, "w", encoding="utf-8").write(h); n += 1
+        if canon_slug is None:
+            if col == "jobs":
+                _ld = last_date(det)
+                if _ld is None or _ld < TODAY - timedelta(days=EXPIRED_JOB_GRACE_DAYS):
+                    continue
+            urls.append((url, (dt or datetime.now(timezone.utc)).astimezone(IST).strftime("%Y-%m-%d")))
+        if LIMIT and len(urls) >= LIMIT: break
+    if LIMIT and len(urls) >= LIMIT: break
+idx_path = os.path.join(REPO, "index.html")
+A, B = "<!-- LIVE-JOBS:START -->", "<!-- LIVE-JOBS:END -->"
+if os.path.exists(idx_path) and live_links:
+    idx = open(idx_path, encoding="utf-8").read()
+    if A in idx and B in idx:
+        items = "".join(
+            f'<li><a href="/p/jobs/{sx}.html">{esc(tx)}</a> <span style="color:#b91c1c; font-weight:600;">Last date: {dx}</span></li>\n'
+            for sx, tx, dx, _lx in live_links[:30])
+        new_idx = re.sub(re.escape(A) + r".*?" + re.escape(B), lambda m: A + "\n" + items + B, idx, count=1, flags=re.S)
+        if new_idx != idx:
+            open(idx_path, "w", encoding="utf-8").write(new_idx)
+            print("homepage live list updated:", min(len(live_links), 30))
+jobs_path = os.path.join(REPO, "jobs.html")
+if os.path.exists(jobs_path) and live_links:
+    jp = open(jobs_path, encoding="utf-8").read()
+    if A in jp and B in jp:
+        jitems = "".join(
+            f'<li><a href="/p/jobs/{sx}.html"><span class="post-title">{esc(tx)}</span> <span class="date"><i class="far fa-calendar-alt" style="font-size:12px;" aria-hidden="true"></i> Last date: {dx}</span></a></li>\n'
+            for sx, tx, dx, _lx in live_links[:30])
+        new_jp = re.sub(re.escape(A) + r".*?" + re.escape(B), lambda m: A + "\n" + jitems + B, jp, count=1, flags=re.S)
+        if new_jp != jp:
+            open(jobs_path, "w", encoding="utf-8").write(new_jp)
+            print("jobs page live list updated:", min(len(live_links), 30))
+# Root sitemap-main.xml, same rules as final_auto_post.py: live jobs only, real lastmod.
+# Generated here as well so the sitemap never depends on the hourly scraper's cron,
+# which GitHub drops most hours; this workflow runs four times a day.
+HUBS = [("https://jobs.studenthelpclub.in/", "1.00"),
+        ("https://jobs.studenthelpclub.in/jobs.html", "0.90"),
+        ("https://jobs.studenthelpclub.in/admit-cards.html", "0.90"),
+        ("https://jobs.studenthelpclub.in/results.html", "0.90"),
+        ("https://jobs.studenthelpclub.in/yojna.html", "0.70"),
+        ("https://jobs.studenthelpclub.in/scholarship.html", "0.70"),
+        ("https://jobs.studenthelpclub.in/about.html", "0.40"),
+        ("https://jobs.studenthelpclub.in/contact.html", "0.40")]
+smx = ['<?xml version="1.0" encoding="UTF-8"?>',
+       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+for _loc, _prio in HUBS:
+    smx.append(f"<url><loc>{_loc}</loc><changefreq>daily</changefreq><priority>{_prio}</priority></url>")
+kept = 0
+for col in ("jobs", "admit", "result"):
+    docs = coldocs[col]
+    _slugset = set()
+    for _d in docs:
+        _s = sv(_d.get("fields", {}), "slug").strip()
+        if _s: _slugset.add(_s)
+    for _d in docs:
+        _f = _d.get("fields", {})
+        _title = sv(_f, "title").strip()
+        _slug = sv(_f, "slug").strip()
+        if not _slug: continue
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", _slug): continue
+        if _slug in HOLD: continue
+        if not os.path.exists(os.path.join(REPO, "p", col, _slug + ".html")): continue
+        _b = base_slug(_title)
+        if _b != _slug and _b in _slugset: continue
+        _ts = sv(_f, "timestamp")
+        try:
+            _lmd = datetime.fromisoformat(_ts.replace("Z", "+00:00")).astimezone(IST).date().isoformat()
+            _age = (TODAY - datetime.fromisoformat(_ts.replace("Z", "+00:00")).date()).days
+        except Exception:
+            _lmd, _age = TODAY.isoformat(), 0
+        if col == "jobs":
+            _ld = last_date(sv(_f, "details"))
+            if _ld is None or _ld < TODAY - timedelta(days=EXPIRED_JOB_GRACE_DAYS): continue
+            _prio = "0.90"
+        else:
+            if _age > 120: continue
+            _prio = "0.70"
+        smx.append(f"<url><loc>https://jobs.studenthelpclub.in/p/{col}/{_slug}.html</loc>"
+                   f"<lastmod>{_lmd}</lastmod><priority>{_prio}</priority></url>")
+        kept += 1
+smx.append("</urlset>")
+_sm_path = os.path.join(REPO, "sitemap-main.xml")
+_sm_new = "\n".join(smx) + "\n"
+_sm_old = open(_sm_path, encoding="utf-8").read() if os.path.exists(_sm_path) else None
+if _sm_old != _sm_new:
+    open(_sm_path, "w", encoding="utf-8").write(_sm_new)
+    print("sitemap-main.xml updated, urls kept", kept, "+ hubs", len(HUBS), "=", kept + len(HUBS))
+else:
+    print("sitemap-main.xml unchanged, urls kept", kept, "+ hubs", len(HUBS), "=", kept + len(HUBS))
+_sum = os.environ.get("GITHUB_STEP_SUMMARY")
+if _sum:
+    with open(_sum, "a", encoding="utf-8") as _sf:
+        _sf.write(f"### Static pages run\n")
+        _sf.write(f"- sitemap-main.xml: {kept + len(HUBS)} urls ({kept} posts + {len(HUBS)} hub pages), lastmod taken from each post date\n")
+        _sf.write(f"- sitemap-posts.xml: {len(urls)} urls\n")
+        _sf.write(f"- live job links: {len(live_links)}\n")
+urls.sort()
+sm = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "".join(
+    f"<url><loc>{u}</loc><lastmod>{d}</lastmod></url>\n" for u, d in urls) + "</urlset>\n"
+open(os.path.join(REPO, "sitemap-posts.xml"), "w", encoding="utf-8").write(sm)
+print("pages", len(urls), "written/changed", n)
