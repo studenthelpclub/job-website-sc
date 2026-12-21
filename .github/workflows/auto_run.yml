@@ -45,6 +45,14 @@ jobs:
           token: ${{ secrets.WEBSITE_PAT }}
           path: 'website-repo' # Ise aise hi rehne dein
 
+      # 4b. Dono sitemap generators ko ek hi run mein compare karein. Agar URL set alag hai to kuch
+      # publish nahi hoga aur run fail hoga, taaki rule drift chup-chaap 40 URLs na gira de.
+      - name: Cross-check the two sitemap generators
+        run: |
+          rm -rf /tmp/sitecheck && cp -r website-repo /tmp/sitecheck
+          python3 gen_static_pages_fixed.py /tmp/sitecheck > /tmp/gen.log 2>&1 || { echo "::error title=Page generator failed::gen_static_pages_fixed.py did not finish, so the two generators could not be compared"; tail -20 /tmp/gen.log; exit 1; }
+          python3 crosscheck_sitemaps.py
+
       # 5. Naye Sitemap ko Website repo mein copy karke Push karein
       - name: Push Sitemap to Website Repo
         run: |
