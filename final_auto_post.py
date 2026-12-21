@@ -419,6 +419,9 @@ def parse_last_date(text):
     return None
 
 
+# Slugs that must never be listed: the page is gone from the site, so listing it would point at a 404.
+SITEMAP_HOLD = {"railway-rrb-group-d-online-form-2027-35-600-posts"}
+
 def generate_sitemap(db):
     ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
     today = _dt.datetime.now(ist).date()
@@ -450,6 +453,9 @@ def generate_sitemap(db):
             data = doc.to_dict()
             slug = data.get("slug")
             if not slug:
+                continue
+            if slug in SITEMAP_HOLD:
+                skipped += 1
                 continue
             b = base_slug(data.get("title", ""))
             if b != slug and b in slugset:
