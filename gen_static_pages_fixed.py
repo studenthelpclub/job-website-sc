@@ -69,6 +69,18 @@ def _official(href):
     h = (href or "").lower()
     return any(o in h for o in OFFICIAL_MARKERS) and not any(w in h for w in WA_MARKERS)
 
+
+def no_today(title, details):
+    """A title may never say "Last Date Today": that is wrong the next day. Put the real date in
+    when the post carries one, and drop the phrase entirely when it does not."""
+    if not re.search(r"(?i)last\s*date\s*today", title or ""):
+        return title
+    _ld = last_date(details)
+    if _ld:
+        return re.sub(r"(?i)last\s*date\s*today", "Last Date " + _ld.strftime("%d %b %Y"), title)
+    _t = re.sub(r"(?i)\s*[-\u2013\u2014|,:]?\s*last\s*date\s*today", "", title)
+    return re.sub(r"\s{2,}", " ", _t).strip(" -\u2013\u2014|,:")
+
 def sanitize(details, title, slug=""):
     ov = OVERRIDES.get(slug)
     if ov:
@@ -100,6 +112,7 @@ def sanitize(details, title, slug=""):
     if ov and ov.get("official"):
         details = re.sub(r'(<b>\s*Official Website\s*</b></td><td[^>]*><a href=")[^"]+(")',
                          lambda m: m.group(1) + ov["official"] + m.group(2), details)
+    title = no_today(title, details)
     return details, title
 
 _DATE_LABELS = (r"Application\s+Last\s+Date",
@@ -232,7 +245,7 @@ for _d0 in coldocs["jobs"]:
 live_links = []
 for _d0 in coldocs["jobs"]:
     _f0 = _d0.get("fields", {})
-    _t0 = sv(_f0, "title").strip(); _s0 = sv(_f0, "slug").strip()
+    _t0 = no_today(sv(_f0, "title").strip(), sv(_f0, "details")); _s0 = sv(_f0, "slug").strip()
     _ld0 = last_date(sv(_f0, "details"))
     if not (_t0 and _s0 and _ld0 and _ld0 >= TODAY):
         continue

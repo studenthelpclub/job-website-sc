@@ -351,6 +351,7 @@ def run_automation():
             final_html = generate_seo_html(title, inner_data, cat["label"])
             
             print(f"☁️ Firebase ({cat['collection']}) mein upload ho raha hai...")
+            title = no_today(title, final_html)
             db.collection(cat["collection"]).add({
                 'title': title,
                 'slug': slug,
@@ -401,6 +402,18 @@ for _i, _m in enumerate(["january", "february", "march", "april", "may", "june",
 def parse_last_date(text):
     if not text:
         return None
+
+def no_today(title, details):
+    """A title may never say "Last Date Today": that is wrong the next day. Put the real date in
+    when the post carries one, and drop the phrase entirely when it does not."""
+    if not re.search(r"(?i)last\s*date\s*today", title or ""):
+        return title
+    ld = parse_last_date(details or "")
+    if ld:
+        return re.sub(r"(?i)last\s*date\s*today", "Last Date " + ld.strftime("%d %b %Y"), title)
+    t = re.sub(r"(?i)\s*[-\u2013\u2014|,:]?\s*last\s*date\s*today", "", title)
+    return re.sub(r"\s{2,}", " ", t).strip(" -\u2013\u2014|,:")
+
     for pat in ("Online Apply Last Date[ ]*:[ ]*([0-9]{1,2}[ ]+[A-Za-z]+[ ]+[0-9]{4})",
                 "Last Date[ ]*:[ ]*([0-9]{1,2}[ ]+[A-Za-z]+[ ]+[0-9]{4})"):
         m = re.search(pat, text, flags=re.I)
