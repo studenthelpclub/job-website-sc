@@ -366,14 +366,14 @@ _sm_new = "\n".join(smx) + "\n"
 _sm_old = open(_sm_path, encoding="utf-8").read() if os.path.exists(_sm_path) else None
 if _sm_old != _sm_new:
     open(_sm_path, "w", encoding="utf-8").write(_sm_new)
-    print("sitemap-main.xml updated, urls kept", kept)
+    print("sitemap-main.xml updated, urls kept", kept, "+ hubs", len(HUBS), "=", kept + len(HUBS))
 else:
-    print("sitemap-main.xml unchanged, urls kept", kept)
+    print("sitemap-main.xml unchanged, urls kept", kept, "+ hubs", len(HUBS), "=", kept + len(HUBS))
 _sum = os.environ.get("GITHUB_STEP_SUMMARY")
 if _sum:
     with open(_sum, "a", encoding="utf-8") as _sf:
         _sf.write(f"### Static pages run\n")
-        _sf.write(f"- sitemap-main.xml: {kept} urls kept, lastmod taken from each post date\n")
+        _sf.write(f"- sitemap-main.xml: {kept + len(HUBS)} urls ({kept} posts + {len(HUBS)} hub pages), lastmod taken from each post date\n")
         _sf.write(f"- sitemap-posts.xml: {len(urls)} urls\n")
         _sf.write(f"- live job links: {len(live_links)}\n")
 urls.sort()
