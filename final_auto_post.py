@@ -402,21 +402,17 @@ for _i, _m in enumerate(["january", "february", "march", "april", "may", "june",
 def parse_last_date(text):
     if not text:
         return None
-
-def no_today(title, details):
-    """A title may never say "Last Date Today": that is wrong the next day. Put the real date in
-    when the post carries one, and drop the phrase entirely when it does not."""
-    if not re.search(r"(?i)last\s*date\s*today", title or ""):
-        return title
-    ld = parse_last_date(details or "")
-    if ld:
-        return re.sub(r"(?i)last\s*date\s*today", "Last Date " + ld.strftime("%d %b %Y"), title)
-    t = re.sub(r"(?i)\s*[-\u2013\u2014|,:]?\s*last\s*date\s*today", "", title)
-    return re.sub(r"\s{2,}", " ", t).strip(" -\u2013\u2014|,:")
-
-    for pat in ("Online Apply Last Date[ ]*:[ ]*([0-9]{1,2}[ ]+[A-Za-z]+[ ]+[0-9]{4})",
-                "Last Date[ ]*:[ ]*([0-9]{1,2}[ ]+[A-Za-z]+[ ]+[0-9]{4})"):
-        m = re.search(pat, text, flags=re.I)
+    # Same label set, in the same order, as gen_static_pages_fixed.py's last_date(). The two sitemap
+    # generators must read the same date out of the same post, or they disagree on which posts are live.
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    for pat in (r"Application\s+Last\s+Date",
+                r"Online\s+Apply\s+Last\s+Date",
+                r"Online\s+Application\s+Last\s+Date",
+                r"Apply\s+Last\s+Date",
+                r"Last\s+Date\s+(?:to\s+Apply|for\s+Online)",
+                r"(?<!Fee Payment )(?<!Fee )Last\s+Date"):
+        m = re.search(pat + r"\s*[:\uff1a-]?\s*([0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})", text, flags=re.I)
         if not m:
             continue
         parts = " ".join(m.group(1).split()).split(" ")
@@ -434,6 +430,18 @@ def no_today(title, details):
 
 # Slugs that must never be listed: the page is gone from the site, so listing it would point at a 404.
 SITEMAP_HOLD = {"railway-rrb-group-d-online-form-2027-35-600-posts"}
+
+def no_today(title, details):
+    """A title may never say "Last Date Today": that is wrong the next day. Put the real date in
+    when the post carries one, and drop the phrase entirely when it does not."""
+    if not re.search(r"(?i)last\s*date\s*today", title or ""):
+        return title
+    ld = parse_last_date(details or "")
+    if ld:
+        return re.sub(r"(?i)last\s*date\s*today", "Last Date " + ld.strftime("%d %b %Y"), title)
+    t = re.sub(r"(?i)\s*[-\u2013\u2014|,:]?\s*last\s*date\s*today", "", title)
+    return re.sub(r"\s{2,}", " ", t).strip(" -\u2013\u2014|,:")
+
 
 def generate_sitemap(db):
     ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
