@@ -113,6 +113,9 @@ def sanitize(details, title, slug=""):
         details = re.sub(r'(<b>\s*Official Website\s*</b></td><td[^>]*><a href=")[^"]+(")',
                          lambda m: m.group(1) + ov["official"] + m.group(2), details)
     title = no_today(title, details)
+    _sd = start_date(details)
+    if _sd and _sd > TODAY and re.search(r'(?i)\bopen\b', title):
+        title = re.sub(r'(?i)\bopen\b', 'Scheduled to open ' + _sd.strftime("%d %b %Y"), title, count=1)
     return details, title
 
 _DATE_LABELS = (r"Application\s+Last\s+Date",
@@ -135,6 +138,32 @@ def last_date(details):
                 if d.year >= 2026:
                     return d
     return None
+_START_LABELS = (r"Online\s+Apply\s+Start\s+Date",
+                 r"Online\s+Application\s+Start\s+Date",
+                 r"Application\s+Start\s+Date",
+                 r"Apply\s+Start\s+Date",
+                 r"Registration\s+Start\s+Date",
+                 r"Online\s+Form\s+Start\s+Date",
+                 r"Form\s+Start\s+Date",
+                 r"Starting\s+Date",
+                 r"Start\s+Date")
+
+def start_date(details):
+    """When applications begin. A date in the future means the form is not open yet, whatever the
+    last date says, so nothing on the page may call it Open."""
+    txt = re.sub(r"<[^>]+>", " ", details or "")
+    txt = re.sub(r"\s+", " ", txt)
+    for lab in _START_LABELS:
+        for m in re.finditer(lab + r"\s*[:\uff1a-]?\s*([0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4})", txt, flags=re.I):
+            for fmt in ("%d %B %Y", "%d %b %Y"):
+                try:
+                    d = datetime.strptime(re.sub(r"\s+", " ", m.group(1).strip()), fmt).date()
+                except Exception:
+                    continue
+                if d.year >= 2026:
+                    return d
+    return None
+
 TODAY = datetime.now(IST).date()
 # An expired job keeps its sitemap entry for this many days after its last date, because people
 # search "<exam> result" and "<exam> answer key" on the same URL for weeks after the form closes.
@@ -151,18 +180,31 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
     # cut off. So the status and the date come first, the subject next, and the brand is not in the
     # title at all: Google already shows the site name, and the 20 characters it used to take are
     # better spent on the subject and the status.
-    tail = {"jobs": "Vacancy, eligibility, fee and official apply link.",
+    _lastd = last_date(details) if col == "jobs" else None
+    _startd = start_date(details) if col == "jobs" else None
+    # An apply link counts only when it is a real official one. The sanitiser replaces every other
+    # Apply row with "not verified", so the snippet must not promise a link that is not there.
+    _mapply = re.search(r'<b>\s*(Apply Online|Online Application|Registration)\s*</b>[\s\S]{0,160}?<a href="([^"]+)"', details)
+    apply_verified = bool(_mapply and _official(_mapply.group(2)))
+    tail = {"jobs": ("Vacancy, eligibility, fee and official apply link." if apply_verified
+                     else "Vacancy, eligibility, fee and dates."),
             "admit": "Download link, exam city and official notification.",
             "result": "Score, cut-off and official link."}[col]
-    _lastd = last_date(details) if col == "jobs" else None
-    if col == "jobs" and _lastd:
-        _lds = _lastd.strftime("%d %b %Y")
-        if _lastd < TODAY:
-            desc = f"Closed. Last date was {_lds}. {title}. {tail}"
+    _lds = _lastd.strftime("%d %b %Y") if _lastd else None
+    _sds = _startd.strftime("%d %b %Y") if _startd else None
+    if col == "jobs":
+        if _startd and _startd > TODAY:
+            # The form has not opened yet. Nothing may call that Open.
+            desc = "Scheduled to open " + _sds + ". " + (("Last date " + _lds + ". ") if _lds else "") + f"{title}. {tail}"
+            if not apply_verified:
+                desc = desc.replace("official apply link.", "official link not verified yet.")
+        elif _lastd:
+            if _lastd < TODAY:
+                desc = f"Closed. Last date was {_lds}. {title}. {tail}"
+            else:
+                desc = f"Open. Last date {_lds}. {title}. {tail}"
         else:
-            desc = f"Open. Last date {_lds}. {title}. {tail}"
-    elif col == "jobs":
-        desc = f"{title}. Apply dates not verified. {tail}"
+            desc = f"{title}. Apply dates not verified. {tail}"
     else:
         desc = f"{title}. Updated {datestr}. {tail}"
     if len(desc) > 158: desc = desc[:155].rsplit(" ", 1)[0] + "..."
@@ -201,6 +243,12 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
                   "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressCountry": "IN"}}}
             if valid: job_schema["validThrough"] = valid
             schemas.append(job_schema)
+        if not is_closed and _startd and _startd > TODAY:
+            body = ('<div style="padding:16px; background:#fff7e6; border-left:5px solid #d97706; margin-bottom:20px; border-radius:0 8px 8px 0;">'
+                    f'<b style="color:#b45309;">Applications open on {_sds}.</b> '
+                    'The dates, fee and eligibility below come from the notification. '
+                    + ('' if apply_verified else 'The official apply link is not verified yet and will be added once the portal is live. ')
+                    + '</div>') + body
         if is_closed:
             ll = "".join(f'<li><a href="/p/jobs/{sx}.html">{esc(tx)}</a> &ndash; last date {dx}</li>' for sx, tx, dx, _lx in (live_links or [])[:6])
             body = ('<div style="padding:16px; background:#fdecea; border-left:5px solid #c0392b; margin-bottom:20px; border-radius:0 8px 8px 0;">'
