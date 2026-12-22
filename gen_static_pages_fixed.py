@@ -113,6 +113,10 @@ def sanitize(details, title, slug=""):
         details = re.sub(r'(<b>\s*Official Website\s*</b></td><td[^>]*><a href=")[^"]+(")',
                          lambda m: m.group(1) + ov["official"] + m.group(2), details)
     title = no_today(title, details)
+    # a title may not end in a dangling "- Start": the source's "Start Date Today" gets cut to
+    # "- Start" upstream, which reads broken and carries no information. The start date belongs in
+    # the description, so drop the leftover suffix and nothing else.
+    title = re.sub(r"\s*[-\u2013\u2014|,:]\s*(?:Start|Start\s+Date|Application\s+Start)\s*$", "", title, flags=re.I).strip()
     _sd = start_date(details)
     if _sd and _sd > TODAY and re.search(r'(?i)\bopen\b', title):
         title = re.sub(r'(?i)\bopen\b', 'Scheduled to open ' + _sd.strftime("%d %b %Y"), title, count=1)
