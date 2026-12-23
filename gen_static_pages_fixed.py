@@ -63,6 +63,7 @@ try:
         DUPLICATES = {k: v for k, v in json.load(_df).items() if v and v != k}
 except Exception as _e:
     print("duplicate map: none (" + str(_e) + ")")
+KEEPERS = set(DUPLICATES.values())
 
 # Verified corrections for individual posts, keyed by slug. Each entry records what the official
 # source says. afcat-01-2027: the official portal https://afcat.edcil.co.in/ states that the last
@@ -294,6 +295,10 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None, dup_o
     h = re.sub(r'<meta property="og:description" content="[^"]*">', lambda m: f'<meta property="og:description" content="{esc(desc)}">', h, count=1)
     graph = {"@context": "https://schema.org", "@graph": schemas}
     sj = json.dumps(graph, ensure_ascii=False).replace("</", "<\\/")
+    if dup_of:
+        # the template ships its own index,follow tag and it may put content before name,
+        # so drop every robots meta tag here and let the single noindex tag below stand alone
+        h = re.sub(r'<meta\b[^>]*>', lambda m: '' if re.search(r'\brobots\b', m.group(0), re.I) else m.group(0), h)
     _robots = ('<meta name="robots" content="noindex,follow">\n' if dup_of else '')
     rep("</head>", f'{_robots}<link rel="canonical" href="{canon_url}">\n<meta property="og:url" content="{url}">\n<script type="application/ld+json">{sj}</script>\n</head>')
     rep('<h1 id="post-title"></h1>', f'<h1 id="post-title">{esc(title)}</h1>')
@@ -344,8 +349,10 @@ for col in ("jobs", "admit", "result"):
         if slug in HOLD:
             print("hold", col, slug[:60]); continue
         bslug = base_slug(title)
-        canon_slug = bslug if bslug != slug and bslug in colslugs[col] else None
         _dup = DUPLICATES.get(f"{col}/{slug}")
+        # a keeper is the one indexable page for its event, so it must canonicalise to
+        # itself even when the old title-based rule would point it somewhere else
+        canon_slug = None if (not _dup and f"{col}/{slug}" in KEEPERS) else (bslug if bslug != slug and bslug in colslugs[col] else None)
         url, h, dt = build(col, title, slug, sv(f, "timestamp"), det, canon_slug, live_links, _dup)
         path = os.path.join(REPO, "p", col, slug + ".html")
         old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
