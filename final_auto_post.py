@@ -1,3 +1,5 @@
+import json
+import os
 import requests
 from bs4 import BeautifulSoup
 import firebase_admin
@@ -431,6 +433,16 @@ def parse_last_date(text):
 # Slugs that must never be listed: the page is gone from the site, so listing it would point at a 404.
 SITEMAP_HOLD = {"railway-rrb-group-d-online-form-2027-35-600-posts"}
 
+# One event, one indexable page: duplicate-map.json lists the copies that are noindex and
+# canonicalised elsewhere, so they must not be listed here either. The page generator reads the
+# same file; both sitemaps have to come out identical or the crosscheck stops the publish.
+try:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "duplicate-map.json"), encoding="utf-8") as _df:
+        DUPLICATES = {k: v for k, v in json.load(_df).items() if v and v != k}
+except Exception as _e:
+    print("duplicate map: none (" + str(_e) + ")")
+    DUPLICATES = {}
+
 def no_today(title, details):
     """A title may never say "Last Date Today": that is wrong the next day. Put the real date in
     when the post carries one, and drop the phrase entirely when it does not."""
@@ -476,6 +488,9 @@ def generate_sitemap(db):
             if not slug:
                 continue
             if slug in SITEMAP_HOLD:
+                skipped += 1
+                continue
+            if (col + "/" + slug) in DUPLICATES:
                 skipped += 1
                 continue
             b = base_slug(data.get("title", ""))
