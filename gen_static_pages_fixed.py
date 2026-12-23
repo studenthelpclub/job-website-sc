@@ -52,6 +52,18 @@ OFFICIAL_MARKERS = (".gov.in", ".nic.in", ".ac.in", ".edu", "indianrailways.gov.
 # until an official CEN or notification exists. Add the slug here to hold one back.
 HOLD = {"railway-rrb-group-d-online-form-2027-35-600-posts"}
 
+# One event, one indexable page. Key "col/slug" is the copy that must not compete in search;
+# the value "col/slug" is the keeper that carries the current state of that event. A loser page
+# stays live and reachable, but it is noindex,follow, it canonicalises to the keeper, and it is
+# left out of sitemap-main.xml. Populated from duplicate-map.json so the list is reviewable
+# without reading code.
+DUPLICATES = {}
+try:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "duplicate-map.json"), encoding="utf-8") as _df:
+        DUPLICATES = {k: v for k, v in json.load(_df).items() if v and v != k}
+except Exception as _e:
+    print("duplicate map: none (" + str(_e) + ")")
+
 # Verified corrections for individual posts, keyed by slug. Each entry records what the official
 # source says. afcat-01-2027: the official portal https://afcat.edcil.co.in/ states that the last
 # date was extended from 11 Dec 2026 to 18 Dec 2026, so the window closed on 18 December 2026.
@@ -173,10 +185,14 @@ TODAY = datetime.now(IST).date()
 # search "<exam> result" and "<exam> answer key" on the same URL for weeks after the form closes.
 EXPIRED_JOB_GRACE_DAYS = 30
 
-def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
+def build(col, title, slug, ts, details, canon_slug=None, live_links=None, dup_of=None):
     details, title = sanitize(details, title, slug)
     url = f"{SITE}/p/{col}/{slug}.html"
-    canon_url = f"{SITE}/p/{col}/{canon_slug}.html" if canon_slug else url
+    if dup_of:
+        _dc, _ds = dup_of.split("/", 1)
+        canon_url = f"{SITE}/p/{_dc}/{_ds}.html"
+    else:
+        canon_url = f"{SITE}/p/{col}/{canon_slug}.html" if canon_slug else url
     dt = datetime.fromisoformat(ts.replace("Z", "+00:00")) if ts else None
     datestr = dt.astimezone(IST).strftime("%d %b %Y") if dt else "Recent"
     iso = dt.isoformat() if dt else ""
@@ -278,7 +294,8 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None):
     h = re.sub(r'<meta property="og:description" content="[^"]*">', lambda m: f'<meta property="og:description" content="{esc(desc)}">', h, count=1)
     graph = {"@context": "https://schema.org", "@graph": schemas}
     sj = json.dumps(graph, ensure_ascii=False).replace("</", "<\\/")
-    rep("</head>", f'<link rel="canonical" href="{canon_url}">\n<meta property="og:url" content="{url}">\n<script type="application/ld+json">{sj}</script>\n</head>')
+    _robots = ('<meta name="robots" content="noindex,follow">\n' if dup_of else '')
+    rep("</head>", f'{_robots}<link rel="canonical" href="{canon_url}">\n<meta property="og:url" content="{url}">\n<script type="application/ld+json">{sj}</script>\n</head>')
     rep('<h1 id="post-title"></h1>', f'<h1 id="post-title">{esc(title)}</h1>')
     rep('<span id="post-date"></span>', f'<span id="post-date">{datestr}</span>')
     rep('<div id="dynamic-body"></div>', f'<div id="dynamic-body">{body}</div>')
@@ -328,12 +345,13 @@ for col in ("jobs", "admit", "result"):
             print("hold", col, slug[:60]); continue
         bslug = base_slug(title)
         canon_slug = bslug if bslug != slug and bslug in colslugs[col] else None
-        url, h, dt = build(col, title, slug, sv(f, "timestamp"), det, canon_slug, live_links)
+        _dup = DUPLICATES.get(f"{col}/{slug}")
+        url, h, dt = build(col, title, slug, sv(f, "timestamp"), det, canon_slug, live_links, _dup)
         path = os.path.join(REPO, "p", col, slug + ".html")
         old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
         if old != h:
             open(path, "w", encoding="utf-8").write(h); n += 1
-        if canon_slug is None:
+        if canon_slug is None and not _dup:
             if col == "jobs":
                 _ld = last_date(det)
                 if _ld is None or _ld < TODAY - timedelta(days=EXPIRED_JOB_GRACE_DAYS):
@@ -393,6 +411,7 @@ for col in ("jobs", "admit", "result"):
         if not _slug: continue
         if not re.fullmatch(r"[A-Za-z0-9._-]+", _slug): continue
         if _slug in HOLD: continue
+        if f"{col}/{_slug}" in DUPLICATES: continue
         if not os.path.exists(os.path.join(REPO, "p", col, _slug + ".html")): continue
         _b = base_slug(_title)
         if _b != _slug and _b in _slugset: continue
