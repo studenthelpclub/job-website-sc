@@ -57,13 +57,57 @@ HOLD = {"railway-rrb-group-d-online-form-2027-35-600-posts"}
 # stays live and reachable, but it is noindex,follow, it canonicalises to the keeper, and it is
 # left out of sitemap-main.xml. Populated from duplicate-map.json so the list is reviewable
 # without reading code.
-DUPLICATES = {}
+CROSS_DUPLICATES = {}
 try:
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "duplicate-map.json"), encoding="utf-8") as _df:
-        DUPLICATES = {k: v for k, v in json.load(_df).items() if v and v != k}
+        CROSS_DUPLICATES = {k: v for k, v in json.load(_df).items() if v and v != k}
 except Exception as _e:
     print("duplicate map: none (" + str(_e) + ")")
-KEEPERS = set(DUPLICATES.values())
+KEEPERS = set()
+
+# --- one event, one indexable page -------------------------------------------------
+# Every scrape can add a new variant of the same recruitment ("-start", "-date-extend",
+# "-last-date-today"), so the keeper cannot be a fixed list: it is recomputed on every run from
+# the titles themselves. Within a collection, posts whose titles match after the update suffix is
+# stripped are one event, and the newest timestamp wins, because that is the copy carrying the
+# current dates. The losers stay live but are noindex, canonicalise to the keeper, and are left
+# out of the sitemap. duplicate-map.json keeps only the cross-collection cases (the same slug
+# published under two sections), where the title rule cannot decide.
+_DUP_SUF = re.compile(r"\s*[-\u2013\u2014]?\s*(last\s*date\s*today|last\s*date\s*[-\u2013]?\s*\d{1,2}\s+[a-z]{3,9}\s+\d{4}|last\s*date|date\s*extend(ed)?|extended|start\s*date\s*today|started|start|update[d]?)\s*$", re.I)
+
+def dup_key(title):
+    t = (title or "").lower().replace("\u2013", "-").replace("\u2014", "-")
+    t = re.sub(r"\(\s*[\d,]+\s*posts?\s*\)", "", t)
+    t = re.sub(r"\s*-\s*[\d,]+\s*posts?\b", "", t)
+    t = re.sub(r"\s*-\s*\d{1,2}\s+[a-z]{3,9}\s+\d{4}\s*$", "", t)
+    prev = None
+    while prev != t:
+        prev = t
+        t = _DUP_SUF.sub("", t).strip()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")
+
+def build_duplicates(coldocs):
+    out = {}
+    for col, docs in coldocs.items():
+        groups = {}
+        for d in docs:
+            f = d.get("fields", {})
+            slug = sv(f, "slug").strip()
+            if not slug:
+                continue
+            groups.setdefault(dup_key(sv(f, "title")), []).append((sv(f, "timestamp"), slug))
+        for key, rows in groups.items():
+            if len(rows) < 2:
+                continue
+            rows.sort()
+            keeper = rows[-1][1]
+            for _ts, slug in rows[:-1]:
+                if slug != keeper:
+                    out[f"{col}/{slug}"] = f"{col}/{keeper}"
+    for k, v in CROSS_DUPLICATES.items():
+        out[k] = v
+    return out
+
 
 # Verified corrections for individual posts, keyed by slug. Each entry records what the official
 # source says. afcat-01-2027: the official portal https://afcat.edcil.co.in/ states that the last
@@ -329,6 +373,9 @@ for _d0 in coldocs["jobs"]:
     live_links.append((_s0, _t0, _ld0.strftime("%d %b %Y"), _ld0))
 live_links.sort(key=lambda x: x[3])
 print("live jobs:", len(live_links))
+DUPLICATES = build_duplicates(coldocs)
+KEEPERS = set(DUPLICATES.values())
+print("duplicate copies:", len(DUPLICATES), "keepers:", len(KEEPERS))
 colslugs = {}
 for c, ds in coldocs.items():
     ss = set()
