@@ -535,7 +535,7 @@ def generate_sitemap(db):
                 skipped += 1
                 continue
             b = base_slug(data.get("title", ""))
-            if b != slug and b in slugset:
+            if b != slug and b in slugset and (col + "/" + slug) not in set(DUPLICATES.values()):
                 continue
             ts = data.get("timestamp")
             lastmod = ts.date().isoformat() if hasattr(ts, "date") else today.isoformat()
