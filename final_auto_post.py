@@ -433,15 +433,53 @@ def parse_last_date(text):
 # Slugs that must never be listed: the page is gone from the site, so listing it would point at a 404.
 SITEMAP_HOLD = {"railway-rrb-group-d-online-form-2027-35-600-posts"}
 
+# Same rule as the page generator: one event, one indexable page. Posts whose titles match after
+# the update suffix is stripped are one event, and the newest timestamp is the keeper because that
+# copy carries the current dates. Both generators must agree or the crosscheck blocks the publish.
+_DUP_SUF = re.compile(r"\s*[-\u2013\u2014]?\s*(last\s*date\s*today|last\s*date\s*[-\u2013]?\s*\d{1,2}\s+[a-z]{3,9}\s+\d{4}|last\s*date|date\s*extend(ed)?|extended|start\s*date\s*today|started|start|update[d]?)\s*$", re.I)
+
+def dup_key(title):
+    t = (title or "").lower().replace("\u2013", "-").replace("\u2014", "-")
+    t = re.sub(r"\(\s*[\d,]+\s*posts?\s*\)", "", t)
+    t = re.sub(r"\s*-\s*[\d,]+\s*posts?\b", "", t)
+    t = re.sub(r"\s*-\s*\d{1,2}\s+[a-z]{3,9}\s+\d{4}\s*$", "", t)
+    prev = None
+    while prev != t:
+        prev = t
+        t = _DUP_SUF.sub("", t).strip()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")
+
+def build_duplicates(docs_by_col):
+    out = {}
+    for col, docs in docs_by_col.items():
+        groups = {}
+        for d in docs:
+            slug = (d.get("slug") or "").strip()
+            if not slug:
+                continue
+            groups.setdefault(dup_key(d.get("title")), []).append((d.get("timestamp"), slug))
+        for key, rows in groups.items():
+            if len(rows) < 2:
+                continue
+            rows.sort(key=lambda r: (r[0] is None, r[0]))
+            keeper = rows[-1][1]
+            for _ts, slug in rows[:-1]:
+                if slug != keeper:
+                    out[col + "/" + slug] = col + "/" + keeper
+    for k, v in CROSS_DUPLICATES.items():
+        out[k] = v
+    return out
+
+
 # One event, one indexable page: duplicate-map.json lists the copies that are noindex and
 # canonicalised elsewhere, so they must not be listed here either. The page generator reads the
 # same file; both sitemaps have to come out identical or the crosscheck stops the publish.
 try:
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "duplicate-map.json"), encoding="utf-8") as _df:
-        DUPLICATES = {k: v for k, v in json.load(_df).items() if v and v != k}
+        CROSS_DUPLICATES = {k: v for k, v in json.load(_df).items() if v and v != k}
 except Exception as _e:
     print("duplicate map: none (" + str(_e) + ")")
-    DUPLICATES = {}
+    CROSS_DUPLICATES = {}
 
 def no_today(title, details):
     """A title may never say "Last Date Today": that is wrong the next day. Put the real date in
@@ -475,6 +513,9 @@ def generate_sitemap(db):
         sitemap_content += "<url><loc>" + loc + "</loc><changefreq>daily</changefreq><priority>" + prio + "</priority></url>" + chr(10)
     kept = 0
     skipped = 0
+    _by_col = {c: [d.to_dict() for d in db.collection(c).stream()] for c in ["jobs", "admit", "result"]}
+    DUPLICATES = build_duplicates(_by_col)
+    print("duplicate copies: " + str(len(DUPLICATES)))
     for col in ["jobs", "admit", "result"]:
         docs = list(db.collection(col).stream())
         slugset = set()
