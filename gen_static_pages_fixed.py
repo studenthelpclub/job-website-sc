@@ -468,7 +468,7 @@ for col in ("jobs", "admit", "result"):
         if f"{col}/{_slug}" in DUPLICATES: continue
         if not os.path.exists(os.path.join(REPO, "p", col, _slug + ".html")): continue
         _b = base_slug(_title)
-        if _b != _slug and _b in _slugset: continue
+        if _b != _slug and _b in _slugset and f"{col}/{_slug}" not in KEEPERS: continue
         _ts = sv(_f, "timestamp")
         try:
             _lmd = datetime.fromisoformat(_ts.replace("Z", "+00:00")).astimezone(IST).date().isoformat()
