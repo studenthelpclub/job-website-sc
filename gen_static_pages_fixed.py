@@ -328,6 +328,17 @@ def build(col, title, slug, ts, details, canon_slug=None, live_links=None, dup_o
         schemas.append({"@type": "FAQPage", "mainEntity": [
               {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faqs[:10]]})
     h = tpl
+    # The assignment-site cross-link lives in the shared footer (post.html). Rotate a few natural
+    # anchors by slug so the 1000+ post pages do not all carry the identical sentence.
+    _SHC_ANCHOR = "IGNOU solved assignment PDFs (Rs 25)"
+    _SHC_VARIANTS = [_SHC_ANCHOR, "IGNOU solved assignments, Rs 25 per PDF",
+                     "IGNOU assignment PDFs (Hindi and English)"]
+    _shc_h = 0
+    for _c in slug:
+        _shc_h = (_shc_h * 31 + ord(_c)) & 0xFFFFFFFF
+    _shc_anchor = _SHC_VARIANTS[_shc_h % len(_SHC_VARIANTS)]
+    assert ">" + _SHC_ANCHOR + "</a>" in h, "footer cross-link missing from post.html"
+    h = h.replace(">" + _SHC_ANCHOR + "</a>", ">" + _shc_anchor + "</a>", 1)
     def rep(a, b):
         nonlocal h
         assert a in h, a[:60]
